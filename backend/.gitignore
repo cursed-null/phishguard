@@ -1,0 +1,15 @@
+# Never commit secrets or local databases
+users.db
+*.db
+*.sqlite
+*.sqlite3
+.env
+*.pem
+*.key
+.venv/
+venv/
+__pycache__/
+*.pyc
+# IMPORTANT: do NOT ignore models/phishing_model.joblib.
+# Render needs backend/models/phishing_model.joblib in GitHub,
+# otherwise /health reports model_not_loaded.

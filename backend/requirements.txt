@@ -13,3 +13,8 @@ ucimlrepo==0.0.7
 requests==2.34.2
 numpy==2.5.5
 scipy==1.18.1
+# v3.2 adds ONE new dependency: the Postgres driver, used only
+# when DATABASE_URL is set (live hosting). Local SQLite runs
+# never import it. psycopg[binary] is the binary wheel of
+# psycopg (v3) — no C compiler needed on Render.
+psycopg[binary]==3.2.4

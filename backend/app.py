@@ -1,61 +1,69 @@
-"""PhishGuard backend v3.1 — FastAPI app with accounts + Tokens.
+"""PhishGuard backend v4.1 — Pakistani manual payments + unified scan tokens.
 
-v3.1 = Backend v3 (same ExtraTrees model, same /predict verdict
-contract, same accounts and monthly subscription limits) + Tokens
-that actually buy extra scans past the monthly limit.
+UNIFIED TOKENS (user correction 2026-12-11): tokens ARE the
+subscription allowance. 1 successful scan = 1 token. There is no
+separate token balance, no welcome-token pool and no token packs.
+    Free     5 tokens/month    Early Bird Free     10
+    Pro      100 tokens/month  Early Bird Pro      200  (Rs 799/month)
+    Premium  1,000 tokens/month Early Bird Premium 2,000 (Rs 1,499/month)
+Early Bird = first 100 registered users, double tokens.
 
-NEW in v3.1 — POST /predict accepts {"url": ..., "use_token": true}:
-a login token is still REQUIRED (401 without/invalid token, as in
-v3). When use_token is true, the monthly-limit 429 gate is SKIPPED,
-the model runs, monthly usage is NOT incremented, and the response
-carries usage unchanged plus "paid_with_token": true. The website
-spends 1 token locally (localStorage) only after a successful
-token check. When use_token is false/absent, behaviour is exactly
-v3: 429 at the limit, successful predictions count toward the
-monthly limit. 503 (model not loaded) and 422 (bad URL) are
-unchanged. Tokens are a website-side demo balance (localStorage);
-the backend does NOT store token balances server-side — it trusts
-the website to spend 1 token per token check. No real payment.
+Token rules:
+- Signup (Free) starts with 5 tokens (10 Early Bird).
+- Admin approval of a Pro payment sets token_balance to exactly
+  100 (200 Early Bird); Premium approval sets 1,000 (2,000).
+  Renewing the same paid plan also resets to the full allowance
+  and extends expiry by 30 days.
+- Every successful /predict consumes exactly 1 token, whether
+  use_token is true or false (use_token is accepted only for API
+  compatibility with older website/extension clients). Failed
+  scans (401/422/503) consume nothing. At 0 tokens, /predict
+  returns 429 and the model is not run.
+- Monthly refill: on the first request in a new calendar month
+  (UTC), token_balance refills to the current plan allowance.
+  Unused tokens do NOT accumulate.
+- Paid plan expiry (30 days): the account falls back to Free and
+  token_balance resets to the Free allowance (5, or 10 Early
+  Bird). Downgrading to Free does the same immediately.
 
-Plans (per month): Free 5, Pro 100, Premium 1000.
-Early Bird: the first 100 registered users get DOUBLE their limit
-(Free 10, Pro 200, Premium 2000) + an Early Bird badge.
+Pakistani manual payments (unchanged from v4): NayaPay / JazzCash
+/ Easypaisa / Raast orders, customer submits TRX ID, duplicate
+TRX IDs are blocked, and only admin approval (ADMIN_API_KEY)
+activates a paid plan. Account details come only from environment
+variables; placeholders mean "not configured" and no fake numbers
+are shown. International payment (Polar/Safepay) is NOT integrated
+yet; a future webhook can reuse the same order/activation shape.
+
+Hosting: Postgres when DATABASE_URL is set (Neon/Supabase),
+SQLite fallback locally. CORS from ALLOWED_ORIGINS. PORT from the
+environment (Render). /health reports database type, never the URL.
 
 Endpoints:
     GET  /              service info (public)
-    GET  /health        status + model_loaded + model_version (public)
-    POST /auth/signup   {email, password, plan?} -> token + user
+    GET  /health        status + model_loaded (public)
+    POST /auth/signup   {email, password} -> token + user (starts Free)
     POST /auth/login    {email, password} -> token + user
-    GET  /auth/me       Bearer token -> user + plan + usage
-    POST /auth/plan     Bearer token, {plan} -> change plan (demo, no payment)
-    POST /predict       Bearer token REQUIRED, {url, use_token?} -> verdict + usage
+    GET  /auth/me       Bearer token -> plan, token_balance, token_allowance
+    POST /auth/plan     Bearer token, {plan} -> downgrade to Free only (402 for paid)
+    GET  /payments/config
+    POST /payments/orders            create plan payment order
+    GET  /payments/orders            my orders
+    POST /payments/orders/{ref}/submit   submit TRX ID
+    GET  /admin/payments             X-Admin-Key
+    POST /admin/payments/{ref}/approve|reject
+    POST /predict       Bearer token REQUIRED, {url, use_token?}
+                        1 successful scan = 1 token
 
-/predict requires a token: missing/invalid token -> 401, and the
-model is NOT run. Monthly count >= limit -> 429
-("Monthly limit reached for your plan — upgrade to continue"),
-and the model is NOT run and the call is NOT counted — UNLESS
-use_token is true (see above): then the 429 gate is skipped and
-the check is not counted. Otherwise the model runs, the count is
-incremented, and the response carries usage: {used, limit,
-remaining, plan} plus "paid_with_token".
-
-IMPORTANT — extension: Extension v3.1 sends its login token and
-use_token=false by default, so its monthly counting is unchanged
-against Backend v3.1. Extension v3 (no token) still gets 401.
-Backend v3 stays untouched for extension use.
-
-Passwords: pbkdf2_hmac SHA-256, 200,000 iterations, per-user salt
-(see auth.py). Tokens: opaque random tokens in SQLite sessions,
-7-day expiry. No real payment is included — POST /auth/plan is a
-demo switch; payment (Stripe etc.) is future work.
-
-Usage resets on the 1st of every month (UTC, month = YYYY-MM).
+Passwords: PBKDF2-HMAC-SHA256, 200,000 iterations, per-user salt.
+Sessions: opaque tokens, 7-day expiry.
 
 Run:  uvicorn app:app --host 127.0.0.1 --port 8000
 """
 
+import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import secrets
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -63,13 +71,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, HttpUrl
 
 from detector import PhishGuardDetector, SAFE_THRESHOLD, PHISHING_THRESHOLD
-from db import DB_PATH, count_users, get_connection, init_db
+from db import DB_LABEL, DB_TYPE, count_users, get_connection, init_db
 from auth import (
     PLANS,
+    PLAN_PRICES_PKR,
+    PAYMENT_METHODS,
+    PAID_PLAN_DAYS,
+    effective_plan,
     TOKEN_TTL_DAYS,
     current_month,
     hash_password,
     monthly_limit,
+    token_allowance,
     new_token,
     next_reset_date,
     token_expiry,
@@ -82,14 +95,25 @@ MODEL_FILE = BASE_DIR / "models" / "phishing_model.joblib"
 app = FastAPI(
     title="PhishGuard API",
     description="Phishing URL detection with accounts — Safe / Suspicious / Phishing",
-    version="3.1.0",
+    version="4.1.0",
 )
 
-# CORS: the website calls this API from file:// or 127.0.0.1:8001.
-# Local demo setting; restrict allow_origins when hosting publicly.
+# CORS — who may call this API from a browser.
+# Set ALLOWED_ORIGINS in the environment (Render dashboard) to
+# your live website only, e.g.:
+#   ALLOWED_ORIGINS=https://phishguard.netlify.app
+# Comma-separated for more than one site. If it is not set, only
+# local development is allowed — never "*" on a public server:
+# "*" would let any website on the internet call your API.
+_DEFAULT_ORIGINS = "http://127.0.0.1:8000,http://127.0.0.1:8002"
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("ALLOWED_ORIGINS", _DEFAULT_ORIGINS).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
@@ -109,9 +133,9 @@ init_db()
 
 class URLRequest(BaseModel):
     url: HttpUrl
-    # True = pay with 1 website Token instead of a monthly check:
-    # skip the 429 limit gate and do NOT increment monthly usage.
-    # A login (Bearer) token is still required. Default False = v3 behaviour.
+    # Accepted for API compatibility only. In v4.1 every successful
+    # scan consumes exactly 1 unified subscription token, whether
+    # use_token is true or false. A login (Bearer) token is required.
     use_token: bool = False
 
 
@@ -128,6 +152,23 @@ class LoginRequest(BaseModel):
 
 class PlanRequest(BaseModel):
     plan: str
+
+
+class OrderRequest(BaseModel):
+    order_type: str = "plan"  # only "plan" in v4.1 (no token packs)
+    plan: str | None = None
+    token_amount: int | None = None
+    method: str = "nayapay"
+
+
+class SubmitPaymentRequest(BaseModel):
+    trx_id: str
+    sender_name: str = ""
+    sender_number: str = ""
+
+
+class RejectRequest(BaseModel):
+    reason: str = ""
 
 
 # ---------- helpers ----------
@@ -147,19 +188,82 @@ def _usage_count(user_id: int) -> int:
         conn.close()
 
 
+def _row_get(row, key, default=None):
+    try:
+        return row[key]
+    except Exception:
+        return default
+
+
+def _normalize_user(row) -> dict:
+    """Apply unified-token rules lazily and return a fresh user dict.
+
+    - Expired paid plan -> stored plan becomes Free, expiry cleared,
+      token_balance resets to Free allowance (5 / Early Bird 10).
+    - New calendar month (or token_month missing, e.g. migrated
+      v4 account) -> token_balance refills to current plan
+      allowance; unused tokens do not accumulate.
+    - Balance is capped at the allowance (migrated separate-token
+      balances above the allowance are capped, never carried over).
+    """
+    user = dict(row)
+    is_early = bool(user["is_early_bird"])
+    stored = user["plan"]
+    eff = effective_plan(stored, user.get("plan_expires_at"))
+    allowance = token_allowance(eff, is_early)
+    balance = int(user.get("token_balance") or 0)
+    month = current_month()
+    updates = {}
+    if stored in ("pro", "premium") and eff == "free":
+        # Paid plan expired (or legacy paid plan with no expiry).
+        updates["plan"] = "free"
+        updates["plan_expires_at"] = None
+        updates["token_balance"] = allowance
+        updates["token_month"] = month
+    elif user.get("token_month") != month:
+        updates["token_balance"] = allowance
+        updates["token_month"] = month
+    elif balance > allowance:
+        updates["token_balance"] = allowance
+    elif balance < 0:
+        updates["token_balance"] = 0
+    if not updates:
+        return user
+    conn = get_connection()
+    try:
+        assignments = ", ".join(f"{k} = ?" for k in updates)
+        conn.execute(f"UPDATE users SET {assignments} WHERE id = ?",
+                     (*updates.values(), int(user["id"])))
+        conn.commit()
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (int(user["id"]),)).fetchone()
+        return dict(fresh)
+    finally:
+        conn.close()
+
+
 def _user_public(row) -> dict:
-    is_early = bool(row["is_early_bird"])
-    limit = monthly_limit(row["plan"], is_early)
-    used = _usage_count(row["id"])
+    user = _normalize_user(row)
+    is_early = bool(user["is_early_bird"])
+    eff = effective_plan(user["plan"], user.get("plan_expires_at"))
+    allowance = token_allowance(eff, is_early)
+    balance = max(0, min(int(user.get("token_balance") or 0), allowance))
     return {
-        "id": row["id"],
-        "email": row["email"],
-        "plan": row["plan"],
-        "signup_order": row["signup_order"],
+        "id": user["id"],
+        "email": user["email"],
+        "plan": eff,
+        "stored_plan": user["plan"],
+        "plan_expires_at": user.get("plan_expires_at"),
+        "token_balance": balance,
+        "token_allowance": allowance,
+        "tokens_used_this_month": allowance - balance,
+        "signup_order": user["signup_order"],
         "is_early_bird": is_early,
-        "monthly_limit": limit,
-        "used_this_month": used,
-        "remaining_this_month": max(0, limit - used),
+        "early_bird": is_early,
+        # Compatibility aliases: monthly_limit/used/remaining are
+        # the same numbers as token allowance/used/balance in v4.1.
+        "monthly_limit": allowance,
+        "used_this_month": allowance - balance,
+        "remaining_this_month": balance,
         "month": current_month(),
         "resets_on": next_reset_date(),
     }
@@ -207,7 +311,7 @@ def _get_user_from_token(request: Request) -> dict:
         user = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
         if user is None:
             raise HTTPException(status_code=401, detail="Login required — user not found.")
-        return dict(user)
+        return _normalize_user(user)
     finally:
         conn.close()
 
@@ -219,26 +323,35 @@ def home():
     return {
         "message": "PhishGuard API is running",
         "status": "active",
-        "version": "3.1.0",
+        "version": "4.1.0",
         "verdict_tiers": {
             "safe_below": SAFE_THRESHOLD,
             "phishing_at_or_above": PHISHING_THRESHOLD,
         },
         "plans": {
             name: {
+                "tokens_per_month": limit,
+                "early_bird_tokens_per_month": limit * 2,
                 "monthly_limit": limit,
                 "early_bird_monthly_limit": limit * 2,
             }
             for name, limit in PLANS.items()
         },
-        "early_bird": "First 100 registered users get double their monthly limit.",
+        "tokens": "Unified subscription tokens: 1 successful scan = 1 token. Free 5, Pro 100, Premium 1000 per month; Early Bird double. No token packs.",
+        "early_bird": "First 100 registered users get double tokens.",
+        "prices_pkr_per_month": {"free": 0, **PLAN_PRICES_PKR},
+        "payment_methods_pk": list(PAYMENT_METHODS),
+        "international_payments": "not integrated yet (Polar planned later)",
         "endpoints": [
             "GET /health",
             "POST /auth/signup",
             "POST /auth/login",
             "GET /auth/me",
-            "POST /auth/plan",
-            "POST /predict (Bearer token required) — {url, use_token?}; use_token=true skips the monthly limit and is not counted",
+            "POST /auth/plan (downgrade to Free only; paid upgrade via payment order)",
+            "GET /payments/config", "POST /payments/orders", "GET /payments/orders",
+            "POST /payments/orders/{order_ref}/submit",
+            "GET /admin/payments (X-Admin-Key)", "POST /admin/payments/{order_ref}/approve|reject",
+            "POST /predict (Bearer token required) — {url, use_token?}; 1 successful scan = 1 token",
         ],
     }
 
@@ -252,7 +365,8 @@ def health():
         "model_name": detector.model_name if detector else None,
         "model_file": str(MODEL_FILE),
         "load_error": load_error,
-        "accounts_db": str(DB_PATH),
+        "database": DB_TYPE,
+        "accounts_db": DB_LABEL,
         "registered_users": count_users(),
     }
 
@@ -262,21 +376,22 @@ def health():
 @app.post("/auth/signup")
 def signup(request: SignupRequest):
     email = request.email.strip().lower()
-    plan = request.plan.strip().lower()
-    if plan not in PLANS:
-        raise HTTPException(status_code=422, detail=f"Unknown plan '{plan}'. Choose free, pro or premium.")
+    # v4.1: everyone starts Free with 5 tokens (10 Early Bird). Paid plans activate only after an
+    # approved manual payment — signup plan choice cannot grant Pro.
+    plan = "free"
     if len(request.password) < 6:
         raise HTTPException(status_code=422, detail="Password must be at least 6 characters.")
     if not EMAIL_RE.match(email):
         raise HTTPException(status_code=422, detail="Please enter a valid email address.")
     order = count_users() + 1
     is_early = 1 if order <= 100 else 0
+    starting_tokens = token_allowance("free", bool(is_early))  # 5, Early Bird 10
     conn = get_connection()
     try:
         try:
             cur = conn.execute(
-                "INSERT INTO users (email, password_hash, plan, created_at, signup_order, is_early_bird)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO users (email, password_hash, plan, created_at, signup_order, is_early_bird, token_balance, token_month)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     email,
                     hash_password(request.password),
@@ -284,6 +399,8 @@ def signup(request: SignupRequest):
                     datetime.now(timezone.utc).isoformat(),
                     order,
                     is_early,
+                    starting_tokens,
+                    current_month(),
                 ),
             )
             conn.commit()
@@ -333,42 +450,35 @@ def change_plan(request: Request, body: PlanRequest):
     plan = body.plan.strip().lower()
     if plan not in PLANS:
         raise HTTPException(status_code=422, detail=f"Unknown plan '{plan}'. Choose free, pro or premium.")
+    if plan != "free":
+        raise HTTPException(status_code=402, detail=f"{plan.title()} costs Rs {PLAN_PRICES_PKR[plan]}/month. Create a payment order on the Pricing page and pay via NayaPay/JazzCash/Easypaisa/Raast; the plan activates after admin approval. Free self-upgrade is disabled in v4.1.")
     conn = get_connection()
     try:
-        conn.execute("UPDATE users SET plan = ? WHERE id = ?", (plan, user["id"]))
+        free_tokens = token_allowance("free", bool(user["is_early_bird"]))
+        conn.execute(
+            "UPDATE users SET plan = 'free', plan_expires_at = NULL, token_balance = ?, token_month = ? WHERE id = ?",
+            (free_tokens, current_month(), user["id"]),
+        )
         conn.commit()
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
     finally:
         conn.close()
     return {
         "status": "ok",
-        "message": f"Plan changed to {plan} (demo switch — no payment was taken).",
+        "message": "Downgraded to Free. Token balance reset to the Free allowance.",
         "user": _user_public(updated),
     }
 
 
-# ---------- prediction (token required, usage counted unless use_token) ----------
+# ---------- prediction (login required; 1 successful scan = 1 token) ----------
 
 @app.post("/predict")
 def predict_url(request: Request, body: URLRequest):
-    user = _get_user_from_token(request)
+    user = _get_user_from_token(request)  # normalized: refill/expiry applied
     is_early = bool(user["is_early_bird"])
-    limit = monthly_limit(user["plan"], is_early)
-    used = _usage_count(int(user["id"]))
-    # Token check: skip the monthly-limit gate entirely. A login
-    # token is still required (checked above); only the *monthly*
-    # limit is bypassed, and the check is not counted below.
-    if not body.use_token and used >= limit:
-        raise HTTPException(
-            status_code=429,
-            detail=(
-                f"Monthly limit reached for your plan — upgrade to continue. "
-                f"You have used {used}/{limit} checks this month "
-                f"(plan: {user['plan']}{' — Early Bird double limit' if is_early else ''}). "
-                f"Usage resets on {next_reset_date()}. "
-                f"Tick 'Pay with 1 token' on the Scan page to use a Token instead."
-            ),
-        )
+    eff_plan = effective_plan(user["plan"], user.get("plan_expires_at"))
+    allowance = token_allowance(eff_plan, is_early)
+    balance = int(user.get("token_balance") or 0)
     if detector is None:
         raise HTTPException(
             status_code=503,
@@ -378,35 +488,314 @@ def predict_url(request: Request, body: URLRequest):
                 + (f" Load error: {load_error}" if load_error else "")
             ),
         )
+    if balance < 1:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Tokens finished — upgrade or wait for refill. "
+                f"Your {eff_plan} plan"
+                f"{' (Early Bird double tokens)' if is_early else ''} "
+                f"gives {allowance} tokens/month and you have 0 left. "
+                f"Tokens refill on {next_reset_date()}, or upgrade on the Pricing page "
+                f"(Pro Rs 799 = 100 tokens, Premium Rs 1,499 = 1,000 tokens; Early Bird double)."
+            ),
+        )
     url = str(body.url)
     try:
         result = detector.predict(url)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # Count the check only after a successful prediction — and
-    # NOT at all for a token check (paid with a Token instead).
-    if body.use_token:
-        used_after = used
-    else:
-        conn = get_connection()
-        try:
-            conn.execute(
-                "INSERT INTO usage (user_id, month, count) VALUES (?, ?, 1)"
-                " ON CONFLICT(user_id, month) DO UPDATE SET count = count + 1",
-                (int(user["id"]), current_month()),
-            )
-            conn.commit()
-            used_after = used + 1
-        finally:
-            conn.close()
-    result["paid_with_token"] = bool(body.use_token)
+    # Consume exactly 1 token only after a successful prediction,
+    # regardless of use_token (API compatibility). Atomic guard so
+    # two simultaneous scans cannot spend the same last token.
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            "UPDATE users SET token_balance = token_balance - 1 WHERE id = ? AND token_balance >= 1",
+            (int(user["id"]),),
+        )
+        if getattr(cur, "rowcount", 1) == 0:
+            conn.rollback()
+            raise HTTPException(status_code=429, detail="Tokens finished — upgrade or wait for refill.")
+        # Keep usage table as a scan counter for history; the
+        # authoritative remaining number is token_balance.
+        conn.execute(
+            "INSERT INTO usage (user_id, month, count) VALUES (?, ?, 1)"
+            " ON CONFLICT(user_id, month) DO UPDATE SET count = count + 1",
+            (int(user["id"]), current_month()),
+        )
+        conn.commit()
+        row = conn.execute("SELECT token_balance FROM users WHERE id = ?", (int(user["id"]),)).fetchone()
+        balance_after = int(row["token_balance"])
+    finally:
+        conn.close()
+    result["paid_with_token"] = True
+    result["token_balance"] = balance_after
+    result["token_allowance"] = allowance
     result["usage"] = {
-        "plan": user["plan"],
+        "plan": eff_plan,
+        "plan_expires_at": user.get("plan_expires_at"),
+        "token_balance": balance_after,
+        "token_allowance": allowance,
         "is_early_bird": is_early,
-        "used": used_after,
-        "limit": limit,
-        "remaining": max(0, limit - used_after),
+        "used": allowance - balance_after,
+        "limit": allowance,
+        "remaining": balance_after,
         "month": current_month(),
         "resets_on": next_reset_date(),
     }
     return result
+
+
+# ---------- Pakistani manual payments (v4.1) ----------
+# Account details come ONLY from environment variables set by the
+# owner in Render (or locally). Placeholders mean "not configured":
+# the API then reports configured=false and never shows fake numbers.
+#   PAYMENT_ACCOUNT_TITLE, PAYMENT_NAYAPAY_ACCOUNT,
+#   PAYMENT_JAZZCASH_ACCOUNT, PAYMENT_EASYPAISA_ACCOUNT,
+#   PAYMENT_RAAST_IBAN, ADMIN_API_KEY
+# International (Polar/Paddle/Safepay) is NOT integrated in v4.1.
+# Later, a Polar webhook can create/approve the same payment-order
+# shape (method="polar") and reuse the activation logic below.
+
+def _payment_accounts() -> dict:
+    raw = {
+        "nayapay": os.environ.get("PAYMENT_NAYAPAY_ACCOUNT", "YOUR_NAYAPAY_NUMBER_HERE"),
+        "jazzcash": os.environ.get("PAYMENT_JAZZCASH_ACCOUNT", "YOUR_JAZZCASH_NUMBER_HERE"),
+        "easypaisa": os.environ.get("PAYMENT_EASYPAISA_ACCOUNT", "YOUR_EASYPAISA_NUMBER_HERE"),
+        "raast": os.environ.get("PAYMENT_RAAST_IBAN", "YOUR_RAAST_IBAN_HERE"),
+    }
+    title = os.environ.get("PAYMENT_ACCOUNT_TITLE", "YOUR_ACCOUNT_TITLE_HERE")
+    out = {}
+    for method, account in raw.items():
+        account = (account or "").strip()
+        configured = bool(account) and "YOUR_" not in account and "_HERE" not in account
+        out[method] = {
+            "method": method,
+            "configured": configured,
+            "account": account if configured else None,
+            "account_title": title if configured and "YOUR_" not in title else None,
+        }
+    return out
+
+
+def _order_public(row) -> dict:
+    keys = ["order_ref", "order_type", "plan", "token_amount", "amount_pkr",
+            "method", "trx_id", "sender_name", "sender_number", "status",
+            "reject_reason", "created_at", "submitted_at", "approved_at", "expires_at"]
+    return {k: _row_get(row, k) for k in keys}
+
+
+def _expire_old_orders(conn):
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        "UPDATE payments SET status = 'expired' WHERE status = 'pending' AND expires_at < ?",
+        (now,),
+    )
+
+
+def _require_admin(request: Request):
+    expected = (os.environ.get("ADMIN_API_KEY") or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Admin payments are disabled: set ADMIN_API_KEY in Render environment variables first.")
+    provided = request.headers.get("X-Admin-Key", "")
+    if not provided or not secrets.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid admin key.")
+
+
+@app.get("/payments/config")
+def payments_config():
+    accounts = _payment_accounts()
+    return {
+        "status": "ok",
+        "currency": "PKR",
+        "prices_pkr_per_month": {"free": 0, **PLAN_PRICES_PKR},
+        "token_allowances": {
+            name: {"tokens": limit, "early_bird_tokens": limit * 2}
+            for name, limit in PLANS.items()
+        },
+        "methods": accounts,
+        "any_configured": any(v["configured"] for v in accounts.values()),
+        "note": "Manual Pakistani payment: send exact amount, submit TRX ID, admin verifies in the wallet/bank app and approves. International payment is not integrated yet.",
+    }
+
+
+@app.post("/payments/orders")
+def create_order(request: Request, body: OrderRequest):
+    user = _get_user_from_token(request)
+    method = body.method.strip().lower()
+    if method not in PAYMENT_METHODS:
+        raise HTTPException(status_code=422, detail="Choose nayapay, jazzcash, easypaisa or raast.")
+    if body.order_type != "plan":
+        raise HTTPException(
+            status_code=422,
+            detail="Token packs were removed in v4.1. Tokens are your subscription allowance: Free 5, Pro 100, Premium 1,000 per month (Early Bird double). Choose a plan order instead.",
+        )
+    plan = (body.plan or "").strip().lower()
+    if plan not in PLAN_PRICES_PKR:
+        raise HTTPException(status_code=422, detail="Choose pro (Rs 799, 100 tokens) or premium (Rs 1,499, 1,000 tokens).")
+    amount = PLAN_PRICES_PKR[plan]
+    # token_amount records the allowance this plan grants (Early
+    # Bird double) for the order history; approval sets the
+    # balance to exactly this allowance.
+    token_amount = token_allowance(plan, bool(user["is_early_bird"]))
+    now = datetime.now(timezone.utc)
+    ref = "PG-" + secrets.token_hex(4).upper()
+    conn = get_connection()
+    try:
+        _expire_old_orders(conn)
+        conn.execute(
+            "INSERT INTO payments (order_ref, user_id, order_type, plan, token_amount,"
+            " amount_pkr, method, status, created_at, expires_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+            (ref, int(user["id"]), body.order_type, plan, token_amount, amount,
+             method, now.isoformat(), (now + timedelta(hours=48)).isoformat()),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (ref,)).fetchone()
+    finally:
+        conn.close()
+    account = _payment_accounts()[method]
+    return {"status": "ok", "order": _order_public(row), "pay_to": account,
+            "instructions": (
+                f"Send exactly Rs {amount} via {method} to the configured account, "
+                f"write order reference {ref} in the payment note if possible, "
+                "then submit your TRX ID here. Your plan and its tokens activate only after admin approval."
+                if account["configured"] else
+                "Payment details are not configured yet by the owner. Do not send money to any number shown elsewhere; contact support."
+            )}
+
+
+@app.get("/payments/orders")
+def my_orders(request: Request):
+    user = _get_user_from_token(request)
+    conn = get_connection()
+    try:
+        _expire_old_orders(conn)
+        conn.commit()
+        rows = conn.execute(
+            "SELECT * FROM payments WHERE user_id = ? ORDER BY id DESC LIMIT 50",
+            (int(user["id"]),),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {"status": "ok", "orders": [_order_public(r) for r in rows]}
+
+
+@app.post("/payments/orders/{order_ref}/submit")
+def submit_order(order_ref: str, request: Request, body: SubmitPaymentRequest):
+    user = _get_user_from_token(request)
+    trx = body.trx_id.strip()
+    if len(trx) < 4:
+        raise HTTPException(status_code=422, detail="Enter the transaction ID (TRX ID) from your wallet/bank app.")
+    conn = get_connection()
+    try:
+        _expire_old_orders(conn)
+        row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
+        if row is None or int(row["user_id"]) != int(user["id"]):
+            raise HTTPException(status_code=404, detail="Payment order not found.")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=409, detail=f"Order is {row['status']}, it cannot be submitted again.")
+        dup = conn.execute("SELECT order_ref FROM payments WHERE trx_id = ?", (trx,)).fetchone()
+        if dup is not None:
+            raise HTTPException(status_code=409, detail="This TRX ID has already been used for another order. Each transaction can be used only once.")
+        try:
+            conn.execute(
+                "UPDATE payments SET trx_id = ?, sender_name = ?, sender_number = ?,"
+                " status = 'submitted', submitted_at = ? WHERE order_ref = ?",
+                (trx, body.sender_name.strip(), body.sender_number.strip(),
+                 datetime.now(timezone.utc).isoformat(), order_ref),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise HTTPException(status_code=409, detail="This TRX ID has already been used.")
+        row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
+    finally:
+        conn.close()
+    return {"status": "ok", "order": _order_public(row),
+            "message": "Submitted. Admin will verify amount + TRX ID in the wallet/bank app, then approve."}
+
+
+@app.get("/admin/payments")
+def admin_list_payments(request: Request, status: str = "submitted"):
+    _require_admin(request)
+    conn = get_connection()
+    try:
+        _expire_old_orders(conn)
+        conn.commit()
+        rows = conn.execute(
+            "SELECT p.*, u.email AS user_email FROM payments p JOIN users u ON u.id = p.user_id"
+            " WHERE p.status = ? ORDER BY p.id DESC LIMIT 100",
+            (status,),
+        ).fetchall()
+    finally:
+        conn.close()
+    orders = []
+    for r in rows:
+        o = _order_public(r)
+        o["user_email"] = _row_get(r, "user_email")
+        orders.append(o)
+    return {"status": "ok", "orders": orders}
+
+
+@app.post("/admin/payments/{order_ref}/approve")
+def admin_approve(order_ref: str, request: Request):
+    _require_admin(request)
+    now = datetime.now(timezone.utc)
+    conn = get_connection()
+    try:
+        _expire_old_orders(conn)
+        row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Payment order not found.")
+        if row["status"] != "submitted":
+            raise HTTPException(status_code=409, detail=f"Only submitted orders can be approved; this order is {row['status']}.")
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (int(row["user_id"]),)).fetchone()
+        if row["order_type"] != "plan":
+            raise HTTPException(status_code=409, detail="Legacy token-pack orders cannot be approved in v4.1; tokens are the subscription allowance now. Reject this order and ask the user to buy a plan.")
+        if True:
+            base = now
+            current_exp = _row_get(user, "plan_expires_at")
+            if user["plan"] == row["plan"] and current_exp:
+                try:
+                    exp = datetime.fromisoformat(str(current_exp))
+                    if exp.tzinfo is None:
+                        exp = exp.replace(tzinfo=timezone.utc)
+                    if exp > now:
+                        base = exp
+                except Exception:
+                    pass
+            new_exp = (base + timedelta(days=PAID_PLAN_DAYS)).isoformat()
+            granted = token_allowance(row["plan"], bool(user["is_early_bird"]))
+            conn.execute(
+                "UPDATE users SET plan = ?, plan_expires_at = ?, token_balance = ?, token_month = ? WHERE id = ?",
+                (row["plan"], new_exp, granted, current_month(), int(row["user_id"])),
+            )
+        conn.execute("UPDATE payments SET status = 'approved', approved_at = ? WHERE order_ref = ?",
+                     (now.isoformat(), order_ref))
+        conn.commit()
+        row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
+        updated = conn.execute("SELECT * FROM users WHERE id = ?", (int(row["user_id"]),)).fetchone()
+    finally:
+        conn.close()
+    return {"status": "ok", "order": _order_public(row), "user": _user_public(updated)}
+
+
+@app.post("/admin/payments/{order_ref}/reject")
+def admin_reject(order_ref: str, request: Request, body: RejectRequest):
+    _require_admin(request)
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Payment order not found.")
+        if row["status"] not in ("pending", "submitted"):
+            raise HTTPException(status_code=409, detail=f"Order is {row['status']}, it cannot be rejected.")
+        conn.execute("UPDATE payments SET status = 'rejected', reject_reason = ? WHERE order_ref = ?",
+                     (body.reason.strip() or "Payment could not be verified.", order_ref))
+        conn.commit()
+        row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
+    finally:
+        conn.close()
+    return {"status": "ok", "order": _order_public(row)}

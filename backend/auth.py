@@ -1,14 +1,13 @@
-"""PhishGuard backend v3 — accounts: plans, password hashing, tokens.
+"""PhishGuard backend v4.1 — accounts: plans, password hashing, unified scan tokens.
 
-Plans (monthly URL checks) — confirmed by the user, 2026-12-06:
-    free     5 per month
-    pro      100 per month
-    premium  1000 per month
+Unified scan tokens = subscription allowance (user correction
+2026-12-11). 1 successful scan consumes exactly 1 token. There is
+no separate token balance and no token packs:
+    free     5 tokens/month   (Early Bird 10)
+    pro      100 tokens/month (Early Bird 200)   Rs 799/month
+    premium  1000 tokens/month (Early Bird 2000) Rs 1,499/month
 
-Early Bird — first 100 registered users get DOUBLE their limit:
-    free     10 per month
-    pro      200 per month
-    premium  2000 per month
+Early Bird — first 100 registered users get DOUBLE tokens:
 plus an Early Bird badge. signup_order is assigned in registration
 order (1 = first user ever), is_early_bird = signup_order <= 100.
 
@@ -40,10 +39,16 @@ TOKEN_TTL_DAYS = 7
 _PBKDF2_ITERATIONS = 200_000
 
 
-def monthly_limit(plan: str, is_early_bird: bool) -> int:
-    """Monthly URL-check limit for a plan, doubled for early birds."""
+def token_allowance(plan: str, is_early_bird: bool) -> int:
+    """Unified scan-token allowance for a plan, doubled for early birds."""
     base = PLANS.get(plan, PLANS["free"])
     return base * 2 if is_early_bird else base
+
+
+# Backwards-compatible alias (older code/docs said "monthly limit";
+# it is the same number as the token allowance in v4.1).
+def monthly_limit(plan: str, is_early_bird: bool) -> int:
+    return token_allowance(plan, is_early_bird)
 
 
 def hash_password(password: str) -> str:
@@ -87,3 +92,24 @@ def next_reset_date() -> str:
     if now.month == 12:
         return f"{now.year + 1}-01-01"
     return f"{now.year}-{now.month + 1:02d}-01"
+
+
+# --- Pakistani manual payments (v4.1) ---
+PLAN_PRICES_PKR = {"pro": 799, "premium": 1499}
+# No token packs in v4.1: tokens ARE the subscription allowance.
+PAYMENT_METHODS = ("nayapay", "jazzcash", "easypaisa", "raast")
+PAID_PLAN_DAYS = 30
+
+def effective_plan(plan: str, plan_expires_at) -> str:
+    """Paid plan only counts until plan_expires_at; then Free."""
+    if plan not in ("pro", "premium"):
+        return "free"
+    if not plan_expires_at:
+        return "free"
+    try:
+        exp = datetime.fromisoformat(str(plan_expires_at))
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+    except Exception:
+        return "free"
+    return plan if exp > datetime.now(timezone.utc) else "free"
