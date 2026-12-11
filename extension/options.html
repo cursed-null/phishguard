@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PhishGuard Settings</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f8fafc; color: #0f172a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background-image: radial-gradient(900px 320px at 50% -80px, rgba(37, 99, 235, 0.08), rgba(37, 99, 235, 0) 70%); background-repeat: no-repeat; }
+        main { max-width: 640px; margin: 0 auto; padding: 32px 20px; perspective: 900px; }
+        h1 { font-size: 24px; margin: 0 0 4px; font-weight: 800; letter-spacing: -0.01em; }
+        p.sub { color: #64748b; margin: 0 0 24px; line-height: 1.5; }
+        /* Spatial Depth 3D card: white face, layered shadows, gentle
+           hover lift. Tilt is mouse-only via tilt.js (max 3deg). */
+        .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05), 0 12px 32px rgba(15, 23, 42, 0.05); transform-style: preserve-3d; transition: transform .35s ease, box-shadow .35s ease; }
+        .card:hover { box-shadow: 0 2px 4px rgba(15, 23, 42, 0.07), 0 10px 24px rgba(15, 23, 42, 0.08), 0 24px 48px rgba(15, 23, 42, 0.10); }
+        [data-tilt].tilting { transition: transform .08s ease-out, box-shadow .2s ease; }
+        [data-tilt] > * { transform: translateZ(0); transition: transform .35s ease; }
+        [data-tilt]:hover > * { transform: translateZ(10px); }
+        .card h2 { font-size: 14px; margin: 0 0 12px; letter-spacing: 0.5px; color: #64748b; }
+        label { display: block; font-size: 13px; margin: 12px 0 6px; color: #334155; font-weight: 700; }
+        input[type="text"], input[type="url"], input[type="number"], input[type="email"], input[type="password"], select {
+            width: 100%; padding: 10px; background: #ffffff; color: #0f172a;
+            border: 1.5px solid #cbd5e1; border-radius: 12px; font-size: 13px;
+        }
+        input:focus, select:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15); }
+        .account-info { font-size: 13px; line-height: 1.7; color: #475569; }
+        .account-info b { color: #0f172a; }
+        .badge-early { display: inline-block; padding: 2px 8px; margin-left: 6px; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; border-radius: 999px; font-size: 11px; font-weight: 700; }
+        .row { display: flex; gap: 16px; }
+        .row > div { flex: 1; }
+        .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .toggle-row p { margin: 4px 0 0; color: #64748b; font-size: 12px; line-height: 1.5; }
+        input[type="checkbox"] { width: 20px; height: 20px; accent-color: #2563eb; }
+        /* 3D button: blue face, darker edge underneath, press-down. */
+        button { padding: 11px 18px; border-radius: 12px; font-size: 13px; font-weight: 700; cursor: pointer; border: 1px solid #1d4ed8; background: linear-gradient(180deg, #338df4, #2563eb); color: #fff; box-shadow: 0 3px 0 #1d4ed8, 0 8px 18px rgba(37, 99, 235, 0.25); transition: transform .15s ease, box-shadow .15s ease; }
+        button:hover { transform: translateY(-2px); box-shadow: 0 5px 0 #1d4ed8, 0 12px 24px rgba(37, 99, 235, 0.30); }
+        button:active { transform: translateY(2px); box-shadow: 0 1px 0 #1d4ed8, 0 4px 10px rgba(37, 99, 235, 0.20); }
+        button.secondary { background: #ffffff; color: #2563eb; border: 1px solid #e2e8f0; box-shadow: 0 2px 0 #cbd5e1, 0 4px 10px rgba(15, 23, 42, 0.08); }
+        button.secondary:hover { background: #eff6ff; }
+        button.secondary:active { transform: translateY(2px); box-shadow: 0 0 0 #cbd5e1; }
+        .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+        #status { margin-top: 12px; font-size: 13px; line-height: 1.5; min-height: 20px; }
+        #status.ok { color: #047857; }
+        #status.bad { color: #dc2626; }
+        ul.trusted { margin: 8px 0 0; padding-left: 20px; color: #475569; font-size: 13px; line-height: 1.7; columns: 2; }
+        .hint { color: #64748b; font-size: 12px; line-height: 1.5; margin-top: 8px; }
+        @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+    </style>
+</head>
+<body>
+<main>
+    <h1>🛡️ PhishGuard Settings</h1>
+    <p class="sub">PhishGuard v3.2 — Spatial Depth 3D look, same login to Backend v3 (same account as the website) and smart backend use as v3.1: the local check runs first and the ML model is only called when the local check is unsure. Small 3×3 inch alert popup (red + alarm / yellow / green, no alarm), and an offline local check when the backend is down.</p>
+
+    <section class="card" data-tilt>
+        <h2>ACCOUNT — BACKEND v3 LOGIN</h2>
+        <div id="accountInfo" class="account-info">Not logged in — backend checks are off, local check only.</div>
+        <div id="loginForm">
+            <label for="loginEmail">Email</label>
+            <input type="email" id="loginEmail" placeholder="you@example.com" autocomplete="email">
+            <label for="loginPassword">Password</label>
+            <input type="password" id="loginPassword" placeholder="Your Backend v3 password" autocomplete="current-password">
+            <label for="signupPlan">Plan (only for Sign up)</label>
+            <select id="signupPlan">
+                <option value="free">Free — 5 checks / month (10 if Early Bird)</option>
+                <option value="pro">Pro — 100 checks / month (200 if Early Bird)</option>
+                <option value="premium">Premium — 1,000 checks / month (2,000 if Early Bird)</option>
+            </select>
+            <p class="hint">Use the same email + password you use on the website. Your password is sent once to log in and is never stored — only the login token is saved in the extension (7 days, then log in again). New here? Click Sign up instead of Log in.</p>
+            <div class="actions" style="margin-top: 14px;">
+                <button id="loginBtn" type="button">Log in</button>
+                <button id="signupBtn" type="button" class="secondary">Sign up</button>
+                <button id="refreshMeBtn" type="button" class="secondary">Refresh usage</button>
+            </div>
+        </div>
+        <div class="actions" style="margin-top: 14px;">
+            <button id="logoutBtn" type="button" class="secondary" hidden>Log out</button>
+        </div>
+        <p id="authResult"></p>
+        <p class="hint">Smart backend rule (v3.1, Option C): auto-scan runs the free local check first. Backend v3 is only called when the local check is Suspicious (0.35–0.75), borderline (0.25–0.35), a strong site signal fires (password form + brand mismatch or cross-domain form action), or a lookalike / shortener / IP URL is flagged Suspicious. Clearly Safe (&lt; 0.25) and clearly Phishing (≥ 0.75) do not use a backend check. Manual Scan always calls the backend when you are logged in.</p>
+    </section>
+
+    <section class="card">
+        <h2>BACKEND API</h2>
+        <label for="apiUrl">API URL (POST /predict)</label>
+        <input type="url" id="apiUrl" placeholder="http://127.0.0.1:8000/predict">
+        <p class="hint">Default is your local backend. When the hosted API is ready, paste its /predict URL here and the extension, website and app will all use it.</p>
+        <div class="actions" style="margin-top: 14px;">
+            <button id="testBtn" type="button">Test connection</button>
+            <button id="clearCacheBtn" type="button" class="secondary">Clear scan cache</button>
+        </div>
+        <p id="testResult"></p>
+    </section>
+
+    <section class="card">
+        <h2>ALERT POPUP &amp; SOUND (v3)</h2>
+        <div class="toggle-row">
+            <div>
+                <label for="alarmSound" style="margin: 0; color: #e8eef9; font-size: 14px;">Alarm sound</label>
+                <p>On: Phishing plays 3 loud beeps, Suspicious plays 1 soft beep, Safe is silent. Off: no sound at all. Chrome may block sound until you have clicked on the page once.</p>
+            </div>
+            <input type="checkbox" id="alarmSound">
+        </div>
+        <div class="toggle-row" style="margin-top: 12px;">
+            <div>
+                <label for="showSafePopup" style="margin: 0; color: #e8eef9; font-size: 14px;">Show green Safe popup</label>
+                <p>On: a small green 300×300 px box appears briefly (about 4 seconds) for Safe sites, with no alarm. Off: Safe sites only change the toolbar badge.</p>
+            </div>
+            <input type="checkbox" id="showSafePopup">
+        </div>
+        <div class="toggle-row" style="margin-top: 12px;">
+            <div>
+                <label for="showSuspiciousPopup" style="margin: 0; color: #e8eef9; font-size: 14px;">Show yellow Suspicious popup</label>
+                <p>On: a small yellow 300×300 px box appears for Suspicious sites. Off: only the yellow badge shows. The red Phishing popup cannot be turned off.</p>
+            </div>
+            <input type="checkbox" id="showSuspiciousPopup">
+        </div>
+        <p class="hint">The popup is always 300×300 px (about 3×3 inch) in the centre of the page, never full screen. The page behind it is dimmed but still visible.</p>
+    </section>
+
+    <section class="card">
+        <h2>AUTO-SCAN</h2>
+        <div class="toggle-row">
+            <div>
+                <label for="autoScan" style="margin: 0; color: #e8eef9; font-size: 14px;">Scan pages automatically</label>
+                <p>When on, PhishGuard checks every page you visit and warns you before a phishing site loads.</p>
+            </div>
+            <input type="checkbox" id="autoScan">
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>VERDICT THRESHOLDS</h2>
+        <div class="row">
+            <div>
+                <label for="safeThreshold">Safe below</label>
+                <input type="number" id="safeThreshold" min="0" max="1" step="0.05">
+            </div>
+            <div>
+                <label for="phishingThreshold">Phishing at or above</label>
+                <input type="number" id="phishingThreshold" min="0" max="1" step="0.05">
+            </div>
+        </div>
+        <p class="hint">Safe &lt; 0.35 · Suspicious 0.35–0.75 · Phishing ≥ 0.75. These are the defaults from the v2 threshold work. Only change them if you have validation data to back a new value.</p>
+    </section>
+
+    <section class="card">
+        <h2>TRUSTED DOMAINS</h2>
+        <p class="hint" style="margin-top: 0;">Exact registrable-domain match only. google.com.evil.com is <b>not</b> trusted — its real domain is evil.com.</p>
+        <ul class="trusted" id="trustedList"></ul>
+    </section>
+
+    <div class="actions">
+        <button id="saveBtn" type="button">Save settings</button>
+    </div>
+    <p id="status"></p>
+</main>
+<script src="detector.js"></script>
+<script src="tilt.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

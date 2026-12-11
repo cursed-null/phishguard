@@ -1,0 +1,197 @@
+/* PhishGuard popup.css — v3.2 Spatial Depth.
+ *
+ * A light 3D redesign of the v3.1 dark popup, matching Website v6
+ * (Spatial Depth + Bento + Minimal SaaS, light mode). Same palette
+ * as Website v6: white / very light blue-grey background #f8fafc,
+ * trustworthy blue #2563eb, dark text #0f172a, soft verdict colours.
+ * Teacher feedback (2026-12-07) still applies: light, safe and
+ * professional — no dark hacker styling at all.
+ *
+ * Spatial Depth here is GENTLER than on the website on purpose:
+ * this popup is small (390 px wide), so tilt is max 3deg (see
+ * tilt.js), cards lift only a few pixels, and buttons press down
+ * instead of spinning. Depth comes from layered shadows, a darker
+ * edge under every button, and content that pops toward the viewer.
+ * Respects prefers-reduced-motion (tilt.js returns early, and the
+ * CSS below disables transitions).
+ * Plain CSS, no framework, no external images, fonts or CDN —
+ * system fonts and inline SVG only, works offline.
+ * Only popup.css / popup.html changed for the theme. popup.js,
+ * detector.js, background.js, options.js and warning.js are
+ * byte-identical to v3.1 — no logic, IDs, API calls or thresholds
+ * changed. The missing .progress-background / .progress-bar /
+ * .risk-scale rules from v3.1 are defined here (they were used in
+ * popup.html but never styled).
+ */
+* { box-sizing: border-box; }
+body {
+    width: 390px; margin: 0; background: #f8fafc; color: #0f172a;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background-image: radial-gradient(420px 140px at 50% -40px, rgba(37, 99, 235, 0.08), rgba(37, 99, 235, 0) 70%);
+    background-repeat: no-repeat;
+}
+.app {
+    padding: 21px;
+    perspective: 900px;
+}
+.topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.brand { display: flex; align-items: center; gap: 11px; }
+.brand-icon {
+    width: 43px; height: 43px; display: grid; place-items: center; color: #2563eb;
+    background: #dbeafe; border: 1px solid #bfdbfe; border-radius: 12px;
+    box-shadow: 0 2px 0 #bfdbfe, 0 6px 14px rgba(37, 99, 235, 0.18);
+}
+.brand-icon svg { width: 27px; height: 27px; }
+.brand h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px; color: #0f172a; }
+.brand p { margin: 4px 0 0; color: #64748b; font-size: 9px; font-weight: 700; letter-spacing: 1.1px; }
+.version {
+    padding: 5px 9px; color: #1d4ed8; background: #eff6ff;
+    border: 1px solid #bfdbfe; border-radius: 20px; font-size: 10px; font-weight: 700;
+    box-shadow: 0 2px 0 #bfdbfe;
+}
+.account-bar {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    margin-top: 14px; padding: 9px 12px; color: #475569; background: #ffffff;
+    border: 1px solid #e2e8f0; border-radius: 12px; font-size: 11px; line-height: 1.4;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05), 0 12px 28px rgba(15, 23, 42, 0.04);
+}
+.account-bar a { color: #2563eb; text-decoration: none; white-space: nowrap; font-weight: 700; }
+.account-bar a:hover { text-decoration: underline; }
+.engine-status {
+    display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+    color: #475569; background: #eef2f7; border: 1px solid #e2e8f0;
+    border-radius: 12px; font-size: 10px; font-weight: 700; letter-spacing: 0.7px;
+    box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+.engine-info { display: flex; align-items: center; gap: 8px; }
+.status-dot { width: 9px; height: 9px; background: #059669; border-radius: 50%; box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.18); flex: 0 0 9px; }
+.status-label { margin-left: auto; color: #047857; }
+.welcome-section { display: flex; gap: 12px; align-items: center; margin-top: 17px; }
+.welcome-icon { color: #2563eb; font-size: 22px; }
+.welcome-section h2 { margin: 0; font-size: 16px; color: #0f172a; }
+.welcome-section p { margin: 4px 0 0; color: #64748b; font-size: 11px; line-height: 1.5; }
+
+/* 3D foundation: tilt targets (tilt.js sets the angles). */
+[data-tilt] {
+    transform-style: preserve-3d;
+    will-change: transform;
+    transition: transform .35s ease, box-shadow .35s ease;
+}
+[data-tilt].tilting { transition: transform .08s ease-out, box-shadow .2s ease; }
+[data-tilt] > * { transform: translateZ(0); transition: transform .35s ease; }
+[data-tilt]:hover > * { transform: translateZ(10px); }
+
+.website-card {
+    margin-top: 17px; padding: 14px; background: #ffffff;
+    border: 1px solid #e2e8f0; border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05), 0 12px 32px rgba(15, 23, 42, 0.05);
+}
+.website-card:hover {
+    box-shadow: 0 2px 4px rgba(15, 23, 42, 0.07), 0 10px 24px rgba(15, 23, 42, 0.08), 0 24px 48px rgba(15, 23, 42, 0.10);
+}
+.section-heading {
+    display: flex; align-items: center; gap: 8px; color: #64748b;
+    font-size: 9px; font-weight: 700; letter-spacing: 1px;
+}
+.small-icon { color: #2563eb; font-size: 17px; }
+.website-url { margin-top: 12px; color: #0f172a; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.website-footer {
+    display: flex; justify-content: space-between; margin-top: 13px; padding-top: 10px;
+    border-top: 1px solid #e2e8f0; color: #64748b; font-size: 8px; letter-spacing: 0.7px;
+}
+#protocol { color: #2563eb; font-weight: 700; }
+
+/* 3D button: a blue face, a darker edge underneath, a far soft
+   shadow. Hover lifts it; pressing pushes it down flat. */
+.scan-button {
+    width: 100%; display: flex; justify-content: center; align-items: center; gap: 9px;
+    margin-top: 15px; padding: 14px; color: #ffffff;
+    background: linear-gradient(180deg, #338df4, #2563eb);
+    border: 1px solid #1d4ed8; border-radius: 12px; font-size: 13px; font-weight: 700;
+    font-family: inherit; cursor: pointer;
+    box-shadow: 0 3px 0 #1d4ed8, 0 8px 20px rgba(37, 99, 235, 0.28);
+    transition: background .2s ease, transform .15s ease, box-shadow .15s ease;
+}
+.scan-button:hover { transform: translateY(-2px); box-shadow: 0 5px 0 #1d4ed8, 0 12px 26px rgba(37, 99, 235, 0.32); }
+.scan-button:active { transform: translateY(2px); box-shadow: 0 1px 0 #1d4ed8, 0 4px 10px rgba(37, 99, 235, 0.20); }
+.scan-button:disabled { opacity: 0.55; cursor: wait; transform: none; box-shadow: 0 3px 0 #1d4ed8; }
+.scan-button span:first-child { font-size: 20px; }
+.scan-caption { margin-top: 9px; text-align: center; color: #64748b; font-size: 9px; letter-spacing: 0.7px; }
+.offline-note {
+    margin: 12px 0 0; padding: 10px; color: #92400e; background: #fffbeb;
+    border: 1px solid #fcd34d; border-radius: 10px; font-size: 11px; line-height: 1.5;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.04);
+}
+.error { margin: 10px 0 0; color: #dc2626; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.result {
+    margin-top: 19px; padding: 16px; background: #ffffff;
+    border: 1px solid #e2e8f0; border-radius: 20px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05), 0 12px 32px rgba(15, 23, 42, 0.05);
+}
+.result:hover {
+    box-shadow: 0 2px 4px rgba(15, 23, 42, 0.07), 0 10px 24px rgba(15, 23, 42, 0.08), 0 24px 48px rgba(15, 23, 42, 0.10);
+}
+.result-heading { display: flex; align-items: center; justify-content: space-between; }
+.section-kicker { color: #64748b; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.result h2 { margin: 7px 0 0; font-size: 18px; color: #0f172a; }
+.result-icon {
+    width: 38px; height: 38px; display: grid; place-items: center;
+    background: #d1fae5; color: #047857; border-radius: 50%; font-size: 20px; flex-shrink: 0;
+    box-shadow: 0 2px 0 #6ee7b7, 0 6px 14px rgba(5, 150, 105, 0.20);
+}
+.result-icon.suspicious { background: #fef3c7; color: #b45309; box-shadow: 0 2px 0 #fcd34d, 0 6px 14px rgba(217, 119, 6, 0.20); }
+.result-icon.phishing { background: #fee2e2; color: #dc2626; box-shadow: 0 2px 0 #fca5a5, 0 6px 14px rgba(220, 38, 38, 0.20); }
+.description { margin: 9px 0 0; color: #475569; font-size: 11px; line-height: 1.6; }
+.risk-card { margin-top: 17px; padding: 13px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.05); }
+.risk-top { display: flex; justify-content: space-between; align-items: center; }
+.risk-label { color: #64748b; font-size: 9px; font-weight: 700; letter-spacing: 0.7px; }
+.risk-number { margin-top: 5px; color: #0f172a; font-size: 27px; font-weight: 800; }
+.risk-badge { padding: 6px 8px; color: #047857; background: #d1fae5; border: 1px solid #6ee7b7; border-radius: 999px; font-size: 9px; font-weight: 800; }
+.progress-background { height: 12px; background: #e2e8f0; border-radius: 999px; margin-top: 12px; overflow: hidden; box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.08); }
+.progress-bar { height: 100%; width: 0; background: #059669; border-radius: 999px; transition: width .5s ease; }
+.risk-scale { display: flex; justify-content: space-between; margin-top: 6px; color: #94a3b8; font-size: 8px; font-weight: 700; letter-spacing: 0.7px; }
+.indicators-section { margin-top: 20px; }
+.indicators-section ul { padding: 0; margin: 12px 0 0; list-style: none; }
+.indicators-section li {
+    position: relative; margin-top: 8px; padding: 9px 10px 9px 27px;
+    color: #334155; background: #f8fafc; border: 1px solid #e2e8f0;
+    border-radius: 10px; font-size: 11px; line-height: 1.5;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.indicators-section li::before { content: "•"; position: absolute; left: 11px; color: #2563eb; font-size: 16px; }
+.scan-meta {
+    display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; padding-top: 12px;
+    border-top: 1px solid #e2e8f0; color: #64748b; font-size: 9px; letter-spacing: 0.5px;
+}
+.security-note { display: flex; gap: 8px; margin-top: 18px; color: #64748b; font-size: 11px; line-height: 1.5; }
+.note-icon { color: #2563eb; }
+.security-note p { margin: 0; }
+.footer {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: 20px; padding-top: 13px; border-top: 1px solid #e2e8f0;
+    color: #64748b; font-size: 8px; letter-spacing: 0.6px;
+}
+.footer-brand { color: #334155; font-weight: 800; }
+.footer-shield { color: #2563eb; }
+.footer a { color: #2563eb; text-decoration: none; font-size: 11px; letter-spacing: 0; }
+.footer a:hover { text-decoration: underline; }
+.hidden { display: none; }
+
+/* Three-tier verdict colours — soft light tints, as on Website v6.
+   (popup.js also sets the progress bar colour inline; the badge
+   and icon colours here are the ones that show.) */
+.result.phishing { border-color: #fca5a5; background: #fef2f2; }
+.result.phishing .result-icon { color: #dc2626; background: #fee2e2; }
+.result.phishing h2 { color: #dc2626; }
+.result.phishing .risk-badge { color: #dc2626; background: #fee2e2; border-color: #fca5a5; }
+.result.suspicious { border-color: #fcd34d; background: #fffbeb; }
+.result.suspicious .result-icon { color: #b45309; background: #fef3c7; }
+.result.suspicious h2 { color: #b45309; }
+.result.suspicious .risk-badge { color: #b45309; background: #fef3c7; border-color: #fcd34d; }
+.result.safe { border-color: #6ee7b7; background: #ecfdf5; }
+.result.safe h2 { color: #047857; }
+.result.safe .risk-badge { color: #047857; background: #d1fae5; border-color: #6ee7b7; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tokens — PhishGuard</title>
+  <meta name="description" content="PhishGuard tokens: 1 token = 1 extra URL scan beyond your monthly limit. See your balance and get token packs.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html"><span class="shield" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><path d="M32 4 55 12v16c0 16-10 27-23 32C19 55 9 44 9 28V12L32 4z" fill="#dbeafe" stroke="#2563eb" stroke-width="3"/><path d="M21 32.5 28.5 40 44 24" stroke="#2563eb" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><span class="brand-name">PhishGuard</span><br><span class="brand-tag">Check links before you click.</span></span></a>
+      <button class="nav-toggle" id="nav-toggle" aria-label="Open menu" aria-expanded="false">☰</button>
+      <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
+      <div class="header-right">
+        <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
+        <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
+        <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
+        <button id="nav-logout" class="btn btn-ghost btn-small logout-btn" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="page-head">
+      <h1>Tokens</h1>
+      <p><strong>1 token = 1 extra scan.</strong> Tokens are for when you need one more check and do not want to use a monthly check or upgrade your plan.</p>
+    </div>
+
+    <section class="card" data-tilt aria-label="Your token balance">
+      <h2>Your balance</h2>
+      <p><span id="token-balance" class="token-balance">5</span> <span class="muted">tokens</span></p>
+      <p class="muted">Every new visitor gets a 5-token welcome bonus. Your balance is saved in this browser (localStorage) for this demo — it is not stored on the backend yet.</p>
+      <p><a class="btn" href="scan.html">Use a token to scan →</a></p>
+      <p class="muted small">On the Scan page, tick “Pay with 1 token instead of a monthly check”. The token is spent only after a successful check.</p>
+    </section>
+
+    <section aria-label="Token packs">
+      <div class="section-head"><h2>Get more tokens</h2><p class="muted">Demo packs — no payment is taken in this version. Clicking a pack adds the tokens to your balance straight away.</p></div>
+      <div class="plan-grid">
+        <div class="plan-card" data-tilt><h3>10 tokens</h3><p class="plan-limit"><strong>10</strong> extra scans</p><p class="muted small">For a few extra checks.</p><button type="button" class="token-pack plan-btn btn-ghost" data-tokens="10">Get 10 tokens</button></div>
+        <div class="plan-card plan-popular" data-tilt><span class="popular-tag">MOST POPULAR</span><h3>50 tokens</h3><p class="plan-limit"><strong>50</strong> extra scans</p><p class="muted small">For a busy week of checking.</p><button type="button" class="token-pack plan-btn" data-tokens="50">Get 50 tokens</button></div>
+        <div class="plan-card" data-tilt><h3>100 tokens</h3><p class="plan-limit"><strong>100</strong> extra scans</p><p class="muted small">For heavy use.</p><button type="button" class="token-pack plan-btn btn-ghost" data-tokens="100">Get 100 tokens</button></div>
+      </div>
+    </section>
+
+    <section class="card" data-tilt aria-label="How tokens work">
+      <h2>How tokens work</h2>
+      <ol class="steps">
+        <li><strong>Monthly checks come first.</strong> Your plan gives you Free 5, Pro 100, or Premium 1,000 checks a month (double for the first 100 users).</li>
+        <li><strong>Tokens are extra.</strong> Tick “Pay with 1 token” on the Scan page to spend 1 token for that check instead of a monthly check.</li>
+        <li><strong>Tokens never expire in this demo</strong> and they are not counted by the backend — they are a website-side demo layer.</li>
+      </ol>
+      <h3>Honest limit — please read</h3>
+      <p class="muted">With <strong>Backend v3.1</strong>, a token <strong>does</strong> bypass the monthly limit: tick “Pay with 1 token” on the Scan page and the backend skips the 429 limit gate and does <em>not</em> count that check toward your monthly limit. The token is spent only after a successful check. This needs Backend v3.1 — against the older Backend v3 a token check still counts and still gets 429 at the limit.</p>
+    </section>
+
+    <section class="card" data-tilt aria-label="Token history">
+      <h2>Token history</h2>
+      <ul id="token-history-list" class="history"><li class="muted">No token activity yet. Your welcome bonus is 5 tokens.</li></ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><h3>PhishGuard</h3><p class="muted small">A phishing URL detector that gives a clear, explainable answer for any website: Safe, Suspicious, or Phishing.</p></div>
+      <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
+      <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
+    </div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Tokens are a website-side demo — no payment is taken. Token balance lives in this browser only (localStorage), not on the server.</p></div>
+  </footer>
+  <script src="nav.js"></script>
+  <script src="app.js"></script>
+  <script src="tilt.js"></script>
+</body>
+</html>

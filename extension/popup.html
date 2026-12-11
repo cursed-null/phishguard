@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f8fafc">
+    <title>PhishGuard Security</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<main class="app">
+    <header class="topbar">
+        <div class="brand">
+            <div class="brand-icon">
+                <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M12 2.5L20 6V11.5C20 16.5 16.6 20 12 22C7.4 20 4 16.5 4 11.5V6L12 2.5Z" stroke="currentColor" stroke-width="1.8"/>
+                    <path d="M8.5 12L10.8 14.3L15.8 9.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </div>
+            <div class="brand-text">
+                <h1>PhishGuard</h1>
+                <p>INTELLIGENT WEB PROTECTION</p>
+            </div>
+        </div>
+        <div class="version">v3.2</div>
+    </header>
+
+    <section class="account-bar" id="accountBar">
+        <span id="accountText">Not logged in — local check only</span>
+        <a href="#" id="accountLink">Log in</a>
+    </section>
+
+    <section class="engine-status">
+        <div class="engine-info">
+            <span class="status-dot" id="apiDot"></span>
+            <span>DETECTION ENGINE</span>
+        </div>
+        <span class="status-label" id="apiStatus">CHECKING…</span>
+    </section>
+
+    <section class="welcome-section">
+        <div class="welcome-icon">✦</div>
+        <div>
+            <h2>Website Security</h2>
+            <p>Analyze the current website for potential phishing threats.</p>
+        </div>
+    </section>
+
+    <section class="website-card" data-tilt>
+        <div class="section-heading">
+            <span class="small-icon">◎</span>
+            <span>WEBSITE UNDER ANALYSIS</span>
+        </div>
+        <div id="url" class="website-url">Reading current website…</div>
+        <div class="website-footer">
+            <span>ACTIVE BROWSER TAB</span>
+            <span id="protocol">WAITING</span>
+        </div>
+    </section>
+
+    <button id="scanButton" class="scan-button">
+        <span class="scan-icon">⌕</span>
+        <span>Scan Website</span>
+        <span class="button-arrow">→</span>
+    </button>
+    <div class="scan-caption"><span>✧</span> AI-POWERED URL ANALYSIS · AUTO-SCAN ON</div>
+
+    <p id="offlineNote" class="offline-note hidden"></p>
+    <p id="error" class="error" role="alert"></p>
+
+    <section id="result" class="result hidden" data-tilt>
+        <div class="result-heading">
+            <div>
+                <span class="section-kicker">SECURITY ANALYSIS</span>
+                <h2 id="prediction">Scan Result</h2>
+            </div>
+            <div id="result-icon" class="result-icon">✓</div>
+        </div>
+        <p id="statusDescription" class="description"></p>
+
+        <div class="risk-card">
+            <div class="risk-top">
+                <div>
+                    <span class="risk-label">PHISHING PROBABILITY</span>
+                    <div id="probability" class="risk-number">0%</div>
+                </div>
+                <div id="riskBadge" class="risk-badge">NOT SCANNED</div>
+            </div>
+            <div class="progress-background">
+                <div id="progressBar" class="progress-bar"></div>
+            </div>
+            <div class="risk-scale"><span>LOWER</span><span>HIGHER</span></div>
+        </div>
+
+        <div class="indicators-section">
+            <div class="section-heading">
+                <span class="small-icon">⌁</span>
+                <span>DETECTED INDICATORS</span>
+            </div>
+            <ul id="indicators"></ul>
+        </div>
+
+        <div class="scan-meta">
+            <span id="decisionSource">—</span>
+            <span id="scanTime">—</span>
+        </div>
+    </section>
+
+    <section class="security-note">
+        <span class="note-icon">ⓘ</span>
+        <p>PhishGuard provides machine-learning-based assessments. Always verify suspicious links before entering personal information.</p>
+    </section>
+
+    <footer class="footer">
+        <div class="footer-brand"><span class="footer-shield">◆</span> PHISHGUARD</div>
+        <a href="#" id="optionsLink">Settings</a>
+    </footer>
+</main>
+<script src="detector.js"></script>
+<script src="tilt.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

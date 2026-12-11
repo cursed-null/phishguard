@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scan a URL — PhishGuard</title>
+  <meta name="description" content="Paste any URL and PhishGuard will tell you if it is Safe, Suspicious or Phishing, with a score and reasons.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html"><span class="shield" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><path d="M32 4 55 12v16c0 16-10 27-23 32C19 55 9 44 9 28V12L32 4z" fill="#dbeafe" stroke="#2563eb" stroke-width="3"/><path d="M21 32.5 28.5 40 44 24" stroke="#2563eb" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><span class="brand-name">PhishGuard</span><br><span class="brand-tag">Check links before you click.</span></span></a>
+      <button class="nav-toggle" id="nav-toggle" aria-label="Open menu" aria-expanded="false">☰</button>
+      <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
+      <div class="header-right">
+        <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
+        <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
+        <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
+        <button id="nav-logout" class="btn btn-ghost btn-small logout-btn" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="page-head">
+      <h1>Scan a URL</h1>
+      <p>Paste a link below. Only the URL text is sent to the backend, with your login token. The page is never opened and no password is ever asked for.</p>
+    </div>
+
+    <section class="card checker" data-tilt data-tilt aria-labelledby="checker-heading">
+      <h2 id="checker-heading">Check a URL</h2>
+      <form id="check-form" novalidate>
+        <label for="url-input">Website address (URL)</label>
+        <div class="input-row">
+          <input type="text" id="url-input" placeholder="https://example.com/login" autocomplete="off" spellcheck="false" required>
+          <button type="submit" id="check-button">Check</button>
+          <button type="button" id="clear-button" class="btn btn-secondary">Clear</button>
+        </div>
+        <p class="hint">Tip: you can paste a bare domain like <code>google.com</code> — https:// is added for you.</p>
+        <p><label class="plan-radio"><input type="checkbox" id="use-token"> <span id="use-token-label">Pay with 1 token instead of a monthly check</span></label></p>
+        <p class="hint">Tokens are a website-side demo: 1 token = 1 extra scan. Your token balance is shown on the <a href="tokens.html">Tokens page</a> and in your <a href="account.html">Account</a>. With Backend v3.1, a token check skips the monthly limit and is not counted toward it — so it works even when you have used up your monthly checks.</p>
+      </form>
+
+      <div id="login-required" class="notice-box" hidden>
+        <strong>Log in first.</strong> <a href="login.html">Log in</a> or <a href="signup.html">sign up free</a> — then you can check URLs. Your first 5 checks a month are free (10 if you are one of the first 100 users).
+      </div>
+
+      <div id="loading" class="loading" hidden><span class="spinner" aria-hidden="true"></span> Checking with the backend…</div>
+      <div id="error-box" class="error-box" hidden></div>
+
+      <div id="result" class="result" hidden>
+        <div class="result-top">
+          <span id="verdict-badge" class="badge">—</span>
+          <div class="result-score"><span id="probability-text" class="probability">—</span><span class="muted small">phishing probability</span></div>
+        </div>
+        <div class="risk-bar" aria-hidden="true"><div id="risk-fill" class="risk-fill"></div></div>
+        <p class="muted small">0% Safe &nbsp;·&nbsp; 35% Suspicious &nbsp;·&nbsp; 75% Phishing</p>
+        <p id="result-url" class="result-url"></p>
+        <h3>Why this verdict?</h3>
+        <ul id="indicators-list" class="indicators"></ul>
+        <p class="muted small">Source: <code id="decision-source">—</code> · Model: <code id="model-version">—</code></p>
+        <p class="muted small" id="result-usage"></p>
+      </div>
+    </section>
+
+    <section class="card" data-tilt aria-labelledby="demo-heading">
+      <h2 id="demo-heading">Try a demo URL</h2>
+      <p class="muted">Click one — it fills the box above and checks it (uses 1 check from your monthly limit). The fake phishing domains below do <strong>not</strong> exist as real websites, so do not expect them to load in a browser tab — the detector scores the URL text itself. Paste them here instead of visiting them.</p>
+      <h3>Safe — expect a green result</h3>
+      <div class="demo-grid">
+        <button type="button" class="demo-btn" data-url="https://www.google.com/" data-expected="Safe">www.google.com</button>
+        <button type="button" class="demo-btn" data-url="https://www.wikipedia.org/" data-expected="Safe">www.wikipedia.org</button>
+        <button type="button" class="demo-btn" data-url="https://www.microsoft.com/" data-expected="Safe">www.microsoft.com</button>
+        <button type="button" class="demo-btn" data-url="https://www.example.com/" data-expected="Safe">www.example.com</button>
+      </div>
+      <h3>Suspicious — expect yellow</h3>
+      <div class="demo-grid">
+        <button type="button" class="demo-btn" data-url="https://bit.ly/3example" data-expected="Suspicious">bit.ly/3example</button>
+        <button type="button" class="demo-btn" data-url="https://google.com.evil.com/login" data-expected="Suspicious">google.com.evil.com/login</button>
+      </div>
+      <h3>Phishing — expect red</h3>
+      <div class="demo-grid">
+        <button type="button" class="demo-btn" data-url="https://goog1e-login.com/" data-expected="Phishing">goog1e-login.com</button>
+        <button type="button" class="demo-btn" data-url="http://192.168.1.1/login" data-expected="Phishing">192.168.1.1/login</button>
+        <button type="button" class="demo-btn" data-url="https://paypal-secure-verify.xyz/login" data-expected="Phishing">paypal-secure-verify.xyz/login</button>
+        <button type="button" class="demo-btn" data-url="https://xn--pypal-4ve.com/login" data-expected="Phishing">xn--pypal-4ve.com/login</button>
+        <button type="button" class="demo-btn" data-url="https://secure-apple-support.com/verify" data-expected="Phishing">secure-apple-support.com/verify</button>
+      </div>
+      <p class="muted small">Note: use <code>https://www.example.com/</code> in a demo, not bare <code>https://example.com/</code>. The bare form is a known backend miss — it scores Phishing 1.00 because that exact short-domain pattern occurs 445 times in the training data, all phishing.</p>
+    </section>
+
+    <section class="card" data-tilt aria-labelledby="history-heading">
+      <h2 id="history-heading">Recent checks</h2>
+      <p class="muted small">Saved in this browser only (localStorage), newest first, up to 20. See the full table in your <a href="account.html">Account</a>.</p>
+      <ul id="history-list" class="history"><li class="muted">No checks yet.</li></ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><h3>PhishGuard</h3><p class="muted small">A phishing URL detector that gives a clear, explainable answer for any website: Safe, Suspicious, or Phishing.</p></div>
+      <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
+      <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
+    </div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Backend v3.1 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+  </footer>
+  <script src="nav.js"></script>
+  <script src="app.js"></script>
+  <script src="tilt.js"></script>
+</body>
+</html>

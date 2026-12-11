@@ -1,0 +1,165 @@
+{
+  "dataset": "PhiUSIIL Phishing URL Dataset (UCI ID 967)",
+  "dataset_rows": 235370,
+  "label_counts": {
+    "phishing_0": 100520,
+    "legitimate_1": 134850
+  },
+  "features": [
+    "DomainLength",
+    "IsDomainIP",
+    "TLDLength",
+    "NoOfSubDomain",
+    "HasObfuscation",
+    "NoOfObfuscatedChar",
+    "ObfuscationRatio",
+    "NoOfDegitsInURL",
+    "NoOfEqualsInURL",
+    "NoOfQMarkInURL"
+  ],
+  "features_excluded": [
+    "IsHTTPS (extracted but excluded \u2014 HTTPS must not count as safe)"
+  ],
+  "split": "domain-grouped train 64% / validation 16% / test 20% (GroupShuffleSplit, random_state=42)",
+  "selected_model": "ExtraTrees",
+  "selection_metric": "validation_phishing_f1",
+  "validation_results": {
+    "RandomForest": {
+      "accuracy": 0.8250114397997362,
+      "phishing_precision": 0.8840542615817762,
+      "phishing_recall": 0.6683436532507739,
+      "phishing_f1": 0.7612121212121212,
+      "roc_auc": 0.8487857375470558,
+      "confusion_matrix": [
+        [
+          10362,
+          5142
+        ],
+        [
+          1359,
+          20288
+        ]
+      ]
+    },
+    "ExtraTrees": {
+      "accuracy": 0.8250383569755861,
+      "phishing_precision": 0.8841952551629971,
+      "phishing_recall": 0.6682791537667698,
+      "phishing_f1": 0.7612225405921681,
+      "roc_auc": 0.8487150807117467,
+      "confusion_matrix": [
+        [
+          10361,
+          5143
+        ],
+        [
+          1357,
+          20290
+        ]
+      ]
+    },
+    "LogisticRegression": {
+      "accuracy": 0.771634680089365,
+      "phishing_precision": 0.8564175467099919,
+      "phishing_recall": 0.5439886480908153,
+      "phishing_f1": 0.6653518460082045,
+      "roc_auc": 0.7736138921740013,
+      "confusion_matrix": [
+        [
+          8434,
+          7070
+        ],
+        [
+          1414,
+          20233
+        ]
+      ]
+    }
+  },
+  "threshold_sweep_validation": {
+    "0.1": 0.6012602664897871,
+    "0.15": 0.6033121019108281,
+    "0.2": 0.612717699473471,
+    "0.25": 0.7076671920738572,
+    "0.3": 0.7336711192998618,
+    "0.35": 0.748721355031551,
+    "0.4": 0.7575608383738922,
+    "0.45": 0.7613856677762739,
+    "0.5": 0.7612225405921681,
+    "0.55": 0.7583545631649933,
+    "0.6": 0.753483427616842,
+    "0.65": 0.7437064705653477,
+    "0.7": 0.7369209540705697,
+    "0.75": 0.7203526937388772,
+    "0.8": 0.7151252958942127,
+    "0.85": 0.6964055145986922,
+    "0.9": 0.6773824165571058
+  },
+  "best_binary_threshold_validation": "0.45",
+  "verdict_thresholds": {
+    "safe_below": 0.35,
+    "phishing_at_or_above": 0.75
+  },
+  "test_results": {
+    "accuracy": 0.8217961914565105,
+    "phishing_precision": 0.8808044364268056,
+    "phishing_recall": 0.6688822365416814,
+    "phishing_f1": 0.7603529818894913,
+    "roc_auc": 0.8494922285166795,
+    "confusion_matrix": [
+      [
+        13183,
+        6526
+      ],
+      [
+        1784,
+        25139
+      ]
+    ]
+  },
+  "https_only_test_results": {
+    "accuracy": 0.9148673149826932,
+    "phishing_precision": 0.8206674708484117,
+    "phishing_recall": 0.8612722861061294,
+    "phishing_f1": 0.8404797446852319,
+    "roc_auc": 0.9394595580115895,
+    "confusion_matrix": [
+      [
+        8164,
+        1315
+      ],
+      [
+        1784,
+        25139
+      ]
+    ]
+  },
+  "test_classification_report": {
+    "Phishing": {
+      "precision": 0.8808044364268056,
+      "recall": 0.6688822365416814,
+      "f1-score": 0.7603529818894913,
+      "support": 19709.0
+    },
+    "Legitimate": {
+      "precision": 0.7939049423653877,
+      "recall": 0.933736953534153,
+      "f1-score": 0.8581620809722127,
+      "support": 26923.0
+    },
+    "accuracy": 0.8217961914565105,
+    "macro avg": {
+      "precision": 0.8373546893960966,
+      "recall": 0.8013095950379172,
+      "f1-score": 0.809257531430852,
+      "support": 46632.0
+    },
+    "weighted avg": {
+      "precision": 0.8306329859504041,
+      "recall": 0.8217961914565105,
+      "f1-score": 0.8168230962874177,
+      "support": 46632.0
+    }
+  },
+  "model_file": "/home/hatch/workspace/phishguard-rebuild/backend/models/phishing_model.joblib"
+}

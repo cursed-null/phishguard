@@ -1,0 +1,139 @@
+[
+  {
+    "url": "https://www.google.com/",
+    "expected": "Safe",
+    "verdict": "Safe",
+    "probability": 0.0,
+    "decision_source": "trusted_domain_rule",
+    "indicators": [
+      "Trusted domain \u2014 exact match on the approved list"
+    ],
+    "result": "PASS"
+  },
+  {
+    "url": "https://www.wikipedia.org/",
+    "expected": "Safe",
+    "verdict": "Safe",
+    "probability": 0.0,
+    "decision_source": "trusted_domain_rule",
+    "indicators": [
+      "Trusted domain \u2014 exact match on the approved list"
+    ],
+    "result": "PASS"
+  },
+  {
+    "url": "https://example.com/",
+    "expected": "Safe",
+    "verdict": "Phishing",
+    "probability": 1.0,
+    "decision_source": "backend_model",
+    "indicators": [
+      "No listed URL characteristics were detected",
+      "Website uses HTTPS \u2014 HTTPS alone does not mean it is safe"
+    ],
+    "result": "FAIL"
+  },
+  {
+    "url": "https://www.microsoft.com/",
+    "expected": "Safe",
+    "verdict": "Safe",
+    "probability": 0.0,
+    "decision_source": "trusted_domain_rule",
+    "indicators": [
+      "Trusted domain \u2014 exact match on the approved list"
+    ],
+    "result": "PASS"
+  },
+  {
+    "url": "https://goog1e-login.com/",
+    "expected": "Phishing",
+    "verdict": "Phishing",
+    "probability": 1.0,
+    "decision_source": "backend_model+lookalike",
+    "indicators": [
+      "Domain 'goog1e-login.com' looks like a misspelling of 'google.com' (typosquat)",
+      "Domain name contains hyphens",
+      "Website uses HTTPS \u2014 HTTPS alone does not mean it is safe"
+    ],
+    "result": "PASS"
+  },
+  {
+    "url": "http://192.168.1.1/login",
+    "expected": "Phishing",
+    "verdict": "Phishing",
+    "probability": 1.0,
+    "decision_source": "backend_model",
+    "indicators": [
+      "Website uses an IP address instead of a domain name",
+      "Website does not use HTTPS",
+      "URL contains several numeric characters"
+    ],
+    "result": "PASS"
+  },
+  {
+    "url": "https://paypal-secure-verify.xyz/login",
+    "expected": "Phishing",
+    "verdict": "Phishing",
+    "probability": 1.0,
+    "decision_source": "backend_model+lookalike",
+    "indicators": [
+      "Domain combines 'paypal' with 'secure, verify' \u2014 brand impersonation",
+      "Domain name contains hyphens",
+      "Domain uses a suspicious top-level domain (.xyz)",
+      "Website uses HTTPS \u2014 HTTPS alone does not mean it is safe"
+    ],
+    "result": "PASS"
+  },
+  {
+    "url": "https://bit.ly/3example",
+    "expected": "Suspicious",
+    "verdict": "Phishing",
+    "probability": 1.0,
+    "decision_source": "backend_model+lookalike",
+    "indicators": [
+      "URL is shortened \u2014 the real destination is hidden",
+      "Website uses HTTPS \u2014 HTTPS alone does not mean it is safe"
+    ],
+    "result": "CLOSE"
+  },
+  {
+    "url": "https://xn--pypal-4ve.com/login",
+    "expected": "Phishing",
+    "verdict": "Phishing",
+    "probability": 1.0,
+    "decision_source": "backend_model+lookalike",
+    "indicators": [
+      "Domain uses punycode (xn--), a common homograph trick",
+      "URL contains obfuscated characters (% encoding or @)",
+      "Domain name contains hyphens",
+      "Website uses HTTPS \u2014 HTTPS alone does not mean it is safe"
+    ],
+    "result": "PASS"
+  },
+  {
+    "url": "https://google.com.evil.com/login",
+    "expected": "Suspicious",
+    "verdict": "Phishing",
+    "probability": 0.8,
+    "decision_source": "backend_model+lookalike",
+    "indicators": [
+      "Uses 'google' as a subdomain of evil.com \u2014 the real site is google.com",
+      "No listed URL characteristics were detected",
+      "Website uses HTTPS \u2014 HTTPS alone does not mean it is safe"
+    ],
+    "result": "CLOSE"
+  },
+  {
+    "url": "https://secure-apple-support.com/verify",
+    "expected": "Phishing",
+    "verdict": "Phishing",
+    "probability": 1.0,
+    "decision_source": "backend_model+lookalike",
+    "indicators": [
+      "Domain combines 'apple' with 'secure, support' \u2014 brand impersonation",
+      "Domain name contains hyphens",
+      "Website uses HTTPS \u2014 HTTPS alone does not mean it is safe"
+    ],
+    "result": "PASS"
+  }
+]

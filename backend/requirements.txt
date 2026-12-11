@@ -1,0 +1,15 @@
+# PhishGuard backend v3 — dependencies (same as v2)
+# Install:  python -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Versions pinned from the environment the model was trained in.
+# v3 adds NO new dependencies: accounts use Python stdlib only
+# (sqlite3, hashlib pbkdf2, secrets) — no JWT / bcrypt library needed.
+fastapi==0.165.2
+uvicorn==0.55.0
+pydantic==2.14.4
+pandas==3.1.2
+scikit-learn==1.9.1
+joblib==1.6.0
+ucimlrepo==0.0.7
+requests==2.34.2
+numpy==2.5.5
+scipy==1.18.1

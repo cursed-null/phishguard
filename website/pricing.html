@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pricing — PhishGuard</title>
+  <meta name="description" content="PhishGuard plans: Free 5 URL checks a month, Pro 100, Premium 1,000. The first 100 users get double limits.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html"><span class="shield" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><path d="M32 4 55 12v16c0 16-10 27-23 32C19 55 9 44 9 28V12L32 4z" fill="#dbeafe" stroke="#2563eb" stroke-width="3"/><path d="M21 32.5 28.5 40 44 24" stroke="#2563eb" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><span class="brand-name">PhishGuard</span><br><span class="brand-tag">Check links before you click.</span></span></a>
+      <button class="nav-toggle" id="nav-toggle" aria-label="Open menu" aria-expanded="false">☰</button>
+      <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
+      <div class="header-right">
+        <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
+        <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
+        <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
+        <button id="nav-logout" class="btn btn-ghost btn-small logout-btn" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="page-head">
+      <h1>Pricing</h1>
+      <p>Simple monthly plans. No hidden limits, no surprise charges. Usage resets on the 1st of every month, and the first 100 users get <strong>double</strong> limits.</p>
+    </div>
+
+    <section aria-label="Plans">
+      <div class="plan-grid">
+        <div class="plan-card" data-tilt data-plan-card="free">
+          <h3>Free</h3>
+          <p class="plan-limit"><strong>5</strong> checks / month</p>
+          <p class="muted small">Early Bird: <strong>10</strong> / month</p>
+          <p>For trying PhishGuard out.</p>
+          <p class="muted small">✓ Safe / Suspicious / Phishing verdicts<br>✓ Score + reasons<br>✓ Scan history</p>
+          <p class="current-plan-tag muted small" hidden><strong>This is your current plan.</strong></p>
+          <button type="button" class="plan-btn btn-ghost" data-plan="free">Choose Free</button>
+        </div>
+        <div class="plan-card plan-popular" data-tilt data-plan-card="pro">
+          <span class="popular-tag">MOST POPULAR</span>
+          <h3>Pro</h3>
+          <p class="plan-limit"><strong>100</strong> checks / month</p>
+          <p class="muted small">Early Bird: <strong>200</strong> / month</p>
+          <p>For regular, everyday use.</p>
+          <p class="muted small">✓ Everything in Free<br>✓ 20× more checks<br>✓ Priority for new features</p>
+          <p class="current-plan-tag muted small" hidden><strong>This is your current plan.</strong></p>
+          <button type="button" class="plan-btn" data-plan="pro">Choose Pro</button>
+        </div>
+        <div class="plan-card" data-tilt data-plan-card="premium">
+          <h3>Premium</h3>
+          <p class="plan-limit"><strong>1,000</strong> checks / month</p>
+          <p class="muted small">Early Bird: <strong>2,000</strong> / month</p>
+          <p>For heavy use and teams.</p>
+          <p class="muted small">✓ Everything in Pro<br>✓ 200× more checks than Free<br>✓ For shared / team use</p>
+          <p class="current-plan-tag muted small" hidden><strong>This is your current plan.</strong></p>
+          <button type="button" class="plan-btn btn-ghost" data-plan="premium">Choose Premium</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" data-tilt aria-label="How plans work">
+      <h2>How plans work</h2>
+      <table>
+        <tr><th>Counting</th><td>The backend counts every successful check per user per calendar month. Usage resets on the 1st. A blocked check (over the limit) does not run the model and is not counted.</td></tr>
+        <tr><th>Early Bird</th><td>The first 100 registered users get double their monthly limit, plus a badge on their account.</td></tr>
+        <tr><th>Out of checks?</th><td>Upgrade above, wait for next month, or use a <a href="tokens.html">token</a> for an extra scan.</td></tr>
+        <tr><th>Payment</th><td>Not included in this version — changing plan is a demo switch. Real payment (for example Stripe) is future work. Do not charge real money with this version.</td></tr>
+      </table>
+      <p class="muted small">If you are not logged in, choosing a plan takes you to sign up with that plan already selected.</p>
+    </section>
+
+    <section class="card" data-tilt id="account-card" aria-label="Your account">
+      <h2>Your account</h2>
+      <p><strong id="usage-email">—</strong> <span id="usage-plan-badge" class="plan-badge">Free</span> <span id="usage-early-badge" class="early-badge" hidden>🐣 Early Bird ×2 — double limit!</span></p>
+      <p><strong id="usage-text">— used this month</strong> <span class="muted small" id="usage-reset">Resets 1st of next month</span></p>
+      <div class="usage-bar"><div id="usage-fill" class="usage-fill"></div></div>
+      <p class="muted small" id="usage-remaining">Log in to see your usage.</p>
+      <p><a href="account.html">Go to your Account dashboard →</a></p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><h3>PhishGuard</h3><p class="muted small">A phishing URL detector that gives a clear, explainable answer for any website: Safe, Suspicious, or Phishing.</p></div>
+      <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
+      <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
+    </div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Backend v3.1 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · Demo — no payment is taken.</p></div>
+  </footer>
+  <script src="nav.js"></script>
+  <script src="app.js"></script>
+  <script src="tilt.js"></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+# PhishGuard — never upload these to GitHub
+# (They are in this folder for local use only, or get created when you run the code.)
+
+# --- Users / secrets: NEVER commit ---
+users.db
+*.db
+*.sqlite
+*.sqlite3
+.env
+*.pem
+*.key
+
+# --- Trained model (56 MB): kept locally, NOT in git ---
+# GitHub blocks files over 100 MB and warns over 50 MB. Either:
+#   a) retrain it with backend/train_model.py (see GITHUB_SETUP.md), or
+#   b) use Git LFS: git lfs track "backend/models/*.joblib"
+backend/models/*.joblib
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# --- Flutter / Android / iOS build output ---
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/ios/Pods/
+app/ios/.symlinks/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

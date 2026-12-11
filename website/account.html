@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Account — PhishGuard</title>
+  <meta name="description" content="Your PhishGuard account dashboard: plan, monthly usage, token balance and scan history.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html"><span class="shield" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><path d="M32 4 55 12v16c0 16-10 27-23 32C19 55 9 44 9 28V12L32 4z" fill="#dbeafe" stroke="#2563eb" stroke-width="3"/><path d="M21 32.5 28.5 40 44 24" stroke="#2563eb" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><span class="brand-name">PhishGuard</span><br><span class="brand-tag">Check links before you click.</span></span></a>
+      <button class="nav-toggle" id="nav-toggle" aria-label="Open menu" aria-expanded="false">☰</button>
+      <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
+      <div class="header-right">
+        <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
+        <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
+        <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
+        <button id="nav-logout" class="btn btn-ghost btn-small logout-btn" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap dashboard">
+    <div class="page-head">
+      <h1>Your account</h1>
+      <p>Your account dashboard — plan, usage, tokens and scan history in one place.</p>
+    </div>
+
+    <section class="card" data-tilt id="auth-card" aria-label="Log in or sign up">
+      <h2>Log in or sign up</h2>
+      <p class="muted">You need an account to see your dashboard. Checking URLs needs an account, so your monthly limit can be counted.</p>
+      <p><a class="btn" href="login.html">Log in</a> <a class="btn btn-ghost" href="signup.html">Sign up free</a></p>
+    </section>
+
+    <section id="account-card" hidden aria-label="Account dashboard">
+      <div class="grid-4">
+        <div class="stat" data-tilt><strong id="stat-plan">—</strong><span>Your plan</span></div>
+        <div class="stat" data-tilt><strong id="stat-usage">—</strong><span>Checks used this month</span></div>
+        <div class="stat" data-tilt><strong id="token-balance-account">5</strong><span>Tokens left (1 token = 1 extra scan)</span></div>
+        <div class="stat" data-tilt><strong id="stat-scans">0</strong><span>Scans in this browser's history</span></div>
+      </div>
+
+      <div class="card" data-tilt>
+        <h2>Usage this month</h2>
+        <p><strong id="usage-email">—</strong> <span id="usage-plan-badge" class="plan-badge">Free</span> <span id="usage-early-badge" class="early-badge" hidden>🐣 Early Bird ×2 — double limit!</span></p>
+        <p><strong id="usage-text">— used this month</strong> <span class="muted small" id="usage-reset">Resets 1st of next month</span></p>
+        <div class="usage-bar"><div id="usage-fill" class="usage-fill"></div></div>
+        <p class="muted small" id="usage-remaining">—</p>
+        <p><a href="pricing.html">Change plan →</a> · <a href="tokens.html">Get tokens →</a> · <a href="scan.html">Scan a URL →</a></p>
+      </div>
+
+      <div class="card" data-tilt>
+        <h2>Change plan</h2>
+        <p class="muted">Demo switch — no payment is taken. Your current plan is marked below.</p>
+        <div class="plan-grid">
+          <div class="plan-card" data-tilt data-plan-card="free"><h3>Free</h3><p class="plan-limit"><strong>5</strong> / month (Early Bird 10)</p><p class="current-plan-tag muted small" hidden><strong>Current plan</strong></p><button type="button" class="plan-btn btn-ghost" data-plan="free">Choose Free</button></div>
+          <div class="plan-card" data-tilt data-plan-card="pro"><h3>Pro</h3><p class="plan-limit"><strong>100</strong> / month (Early Bird 200)</p><p class="current-plan-tag muted small" hidden><strong>Current plan</strong></p><button type="button" class="plan-btn" data-plan="pro">Choose Pro</button></div>
+          <div class="plan-card" data-tilt data-plan-card="premium"><h3>Premium</h3><p class="plan-limit"><strong>1,000</strong> / month (Early Bird 2,000)</p><p class="current-plan-tag muted small" hidden><strong>Current plan</strong></p><button type="button" class="plan-btn btn-ghost" data-plan="premium">Choose Premium</button></div>
+        </div>
+      </div>
+
+      <div class="card" data-tilt>
+        <h2>Scan history</h2>
+        <p class="muted small">Saved in this browser only (localStorage), newest first, up to 20.</p>
+        <table>
+          <thead><tr><th>Verdict</th><th>URL</th><th>Score</th><th>When</th></tr></thead>
+          <tbody id="history-table-body"><tr><td colspan="4" class="muted">No checks yet — scan a URL on the Scan page.</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="card" data-tilt>
+        <h2>Settings</h2>
+        <p class="muted">Your token is stored in this browser and expires after 7 days — then log in again. Your password is hashed on the backend and is never stored as plain text.</p>
+        <p><span id="account-email" class="muted">—</span> <span id="account-plan-badge" class="plan-badge">Free</span> <span id="account-early-badge" class="early-badge" hidden>🐣 Early Bird ×2</span></p>
+        <button type="button" id="logout-button" class="btn btn-secondary logout-btn">Log out</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div><h3>PhishGuard</h3><p class="muted small">A phishing URL detector that gives a clear, explainable answer for any website: Safe, Suspicious, or Phishing.</p></div>
+      <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
+      <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
+    </div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Backend v3.1 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+  </footer>
+  <script src="nav.js"></script>
+  <script src="app.js"></script>
+  <script src="tilt.js"></script>
+</body>
+</html>
