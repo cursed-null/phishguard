@@ -1,4 +1,4 @@
-"""PhishGuard backend v4.1 — database layer.
+"""PhishGuard backend v4.2 — database layer.
 
 v3.2 = v3.1 (same tables, same auth, same /predict + use_token
 logic, same model) + a Postgres option for free live hosting.
@@ -32,8 +32,13 @@ for both backends, so app.py does not change its SQL:
   "?" placeholders to "%s", returns rows as dicts, and turns an
   INSERT INTO users ... into "... RETURNING id" so lastrowid
   still works. The usage upsert
-  "ON CONFLICT(user_id, month) DO UPDATE SET count = count + 1"
-  is valid SQL in both SQLite and Postgres.
+  "ON CONFLICT(user_id, month) DO UPDATE SET count = usage.count + 1"
+  is valid SQL in both SQLite and Postgres. The table qualifier is
+  REQUIRED on Postgres: bare "count = count + 1" raises
+  AmbiguousColumn (column reference "count" is ambiguous) because
+  the proposed row (excluded) and the existing row both have a
+  count column. That was the v4.1 live /predict 500 bug, fixed
+  in v4.2 and verified against a real Postgres.
 
 Postgres notes
 --------------

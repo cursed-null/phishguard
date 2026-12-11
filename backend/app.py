@@ -1,4 +1,4 @@
-"""PhishGuard backend v4.1 — Pakistani manual payments + unified scan tokens.
+"""PhishGuard backend v4.2 — Pakistani manual payments + unified scan tokens.
 
 UNIFIED TOKENS (user correction 2026-12-11): tokens ARE the
 subscription allowance. 1 successful scan = 1 token. There is no
@@ -95,7 +95,7 @@ MODEL_FILE = BASE_DIR / "models" / "phishing_model.joblib"
 app = FastAPI(
     title="PhishGuard API",
     description="Phishing URL detection with accounts — Safe / Suspicious / Phishing",
-    version="4.1.0",
+    version="4.2.0",
 )
 
 # CORS — who may call this API from a browser.
@@ -323,7 +323,7 @@ def home():
     return {
         "message": "PhishGuard API is running",
         "status": "active",
-        "version": "4.1.0",
+        "version": "4.2.0",
         "verdict_tiers": {
             "safe_below": SAFE_THRESHOLD,
             "phishing_at_or_above": PHISHING_THRESHOLD,
@@ -505,6 +505,13 @@ def predict_url(request: Request, body: URLRequest):
         result = detector.predict(url)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        # JSON detail (with CORS headers via HTTPException handling)
+        # instead of a bare 500 text page. No token is charged.
+        raise HTTPException(
+            status_code=500,
+            detail="Scan failed on the server. Your token was not charged; please try again.",
+        ) from exc
     # Consume exactly 1 token only after a successful prediction,
     # regardless of use_token (API compatibility). Atomic guard so
     # two simultaneous scans cannot spend the same last token.
@@ -521,12 +528,25 @@ def predict_url(request: Request, body: URLRequest):
         # authoritative remaining number is token_balance.
         conn.execute(
             "INSERT INTO usage (user_id, month, count) VALUES (?, ?, 1)"
-            " ON CONFLICT(user_id, month) DO UPDATE SET count = count + 1",
+            " ON CONFLICT(user_id, month) DO UPDATE SET count = usage.count + 1",
             (int(user["id"]), current_month()),
         )
         conn.commit()
         row = conn.execute("SELECT token_balance FROM users WHERE id = ?", (int(user["id"]),)).fetchone()
         balance_after = int(row["token_balance"])
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # Roll back so a failed scan never charges a token, and
+        # return JSON detail with CORS headers instead of bare 500.
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=500,
+            detail="Scan failed on the server. Your token was not charged; please try again.",
+        ) from exc
     finally:
         conn.close()
     result["paid_with_token"] = True
@@ -547,7 +567,7 @@ def predict_url(request: Request, body: URLRequest):
     return result
 
 
-# ---------- Pakistani manual payments (v4.1) ----------
+# ---------- Pakistani manual payments (v4.2) ----------
 # Account details come ONLY from environment variables set by the
 # owner in Render (or locally). Placeholders mean "not configured":
 # the API then reports configured=false and never shows fake numbers.

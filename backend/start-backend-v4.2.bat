@@ -1,23 +1,23 @@
 @echo off
-REM PhishGuard Backend v3.1 starter — double-click this file.
-REM It must sit INSIDE the phishguard-backend-v3.1 folder.
+REM PhishGuard Backend v4.2 starter — double-click this file.
+REM It must sit INSIDE the phishguard-backend-v4.2 folder.
 REM It does the cd for you, creates the venv if missing,
 REM installs requirements, then starts the backend.
 cd /d %~dp0
 REM --- Nested-folder trap: if you extracted the zip into a folder
 REM with the same name, the real files are one level deeper, in
-REM phishguard-backend-v3.1\phishguard-backend-v3.1\ — go in there.
+REM phishguard-backend-v4.2\phishguard-backend-v4.2\ — go in there.
 if not exist app.py (
-  if exist phishguard-backend-v3.1\app.py (
+  if exist phishguard-backend-v4.2\app.py (
     echo.
     echo Found the files in a folder inside a folder
-    echo ^(phishguard-backend-v3.1\phishguard-backend-v3.1^) —
+    echo ^(phishguard-backend-v4.2\phishguard-backend-v4.2^) —
     echo going into the inner folder...
-    cd phishguard-backend-v3.1
+    cd phishguard-backend-v4.2
   ) else (
     echo.
     echo app.py was NOT found here, and not in
-    echo phishguard-backend-v3.1\phishguard-backend-v3.1\ either.
+    echo phishguard-backend-v4.2\phishguard-backend-v4.2\ either.
     echo You are in the WRONG folder. This file must sit in the
     echo folder that contains app.py and requirements.txt.
     echo Right now you are in: %CD%
@@ -28,7 +28,7 @@ if not exist app.py (
   )
 )
 echo ============================================
-echo  PhishGuard Backend v3.1
+echo  PhishGuard Backend v4.2
 echo  Folder: %CD%
 echo ============================================
 if not exist .venv\Scripts\python.exe (

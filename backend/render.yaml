@@ -1,4 +1,4 @@
-# PhishGuard Backend v4.1 — Render deployment (Pakistani manual payments) (see DEPLOY_FREE.md).
+# PhishGuard Backend v4.2 — Render deployment (Pakistani manual payments) (see DEPLOY_FREE.md).
 # In the Render dashboard: New + > Web Service > deploy this folder
 # (or connect your GitHub repo and point it at this folder).
 # Then set the two environment variables below in the dashboard.
@@ -12,10 +12,12 @@ services:
     startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
       - key: DATABASE_URL
         sync: false
       - key: ALLOWED_ORIGINS
-        value: https://phishguard.netlify.app
+        value: https://phishguard-checker.netlify.app
       - key: ADMIN_API_KEY
         sync: false
       - key: PAYMENT_ACCOUNT_TITLE

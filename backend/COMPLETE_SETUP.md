@@ -1,4 +1,18 @@
-# PhishGuard Backend v4.1 — Complete Setup
+# PhishGuard Backend v4.2 — Complete Setup
+
+## v4.2 urgent bug fix (2026-12-11)
+Live v4.1 `POST /predict` returned **500 Internal Server Error** on
+Render Postgres (signup/login/health worked; website misleadingly
+showed "Backend offline"; failed scans charged no token). Root
+cause, reproduced against a real Postgres: the usage-counter
+upsert `DO UPDATE SET count = count + 1` raises Postgres
+`AmbiguousColumn: column reference "count" is ambiguous` (SQLite
+allows it, which is why local tests passed). Fixed to
+`SET count = usage.count + 1`, valid in both Postgres and SQLite.
+Also: predict server errors now return JSON `detail` with CORS
+headers (HTTPException) and roll back, instead of bare 500 text;
+a failed scan still charges nothing. No verdict, token, price, or
+payment semantics changed.
 
 Pakistani manual payment version with **unified subscription tokens**.
 International payment (Polar/Paddle) and Safepay automatic checkout
@@ -88,7 +102,8 @@ them and ask the user to buy a plan.
 Set in Render only. Never share secret values in chat/GitHub.
 ```
 DATABASE_URL=<Neon Postgres URL>
-ALLOWED_ORIGINS=https://YOUR-SITE.netlify.app
+ALLOWED_ORIGINS=https://phishguard-checker.netlify.app
+PYTHON_VERSION=3.12.0
 ADMIN_API_KEY=<long random secret you invent>
 PAYMENT_ACCOUNT_TITLE=YOUR_ACCOUNT_TITLE_HERE
 PAYMENT_NAYAPAY_ACCOUNT=YOUR_NAYAPAY_NUMBER_HERE
@@ -97,7 +112,14 @@ PAYMENT_EASYPAISA_ACCOUNT=YOUR_EASYPAISA_NUMBER_HERE
 PAYMENT_RAAST_IBAN=YOUR_RAAST_IBAN_HERE
 ```
 Replace placeholders with your real receiving details **in Render**,
-not in code. If `ADMIN_API_KEY` is unset, admin endpoints are
+not in code. Secrets (`DATABASE_URL`, `ADMIN_API_KEY`, payment
+account numbers) go **only** in Render → Environment → Add
+Environment Variable — never in the backend folder, GitHub, or chat.
+`PYTHON_VERSION` must be exactly `3.12.0`: numpy 2.5.5 needs
+Python >=3.12, and psycopg-binary 3.2.4 ships a cp312 wheel but no
+cp314 wheel, so Render's default Python 3.14 and Python 3.11 both
+fail to build. `ALLOWED_ORIGINS` is your exact Netlify origin, no
+trailing slash. If `ADMIN_API_KEY` is unset, admin endpoints are
 disabled (503). There is no default admin key.
 
 ## Admin approval (curl alternative to admin.html)
@@ -112,23 +134,27 @@ curl -X POST -H "X-Admin-Key: YOUR_ADMIN_KEY" -H "Content-Type: application/json
 ```
 
 ## Update your live Render backend (step by step)
-1. In your GitHub repo, replace the contents of the **`backend`**
-   folder with this Backend v4.1 folder's contents.
-2. **Keep `backend/models/phishing_model.joblib`** (54 MB) in the
-   repo. The included `.gitignore` does NOT hide it — do not add a
+1. GitHub Desktop → Repository → **Show in Explorer** → open the
+   **`backend`** folder. Open this downloaded
+   `phishguard-backend-v4.2` folder in another window, press
+   **Ctrl+A** then **Ctrl+C**, go to the repo `backend` folder,
+   press **Ctrl+V** → **Replace the files in the destination**.
+2. Verify **`backend/models/phishing_model.joblib`** (54 MB) exists
+   in the repo after pasting, and keep it there. The included `.gitignore` does NOT hide it — do not add a
    `backend/models/*.joblib` line back, or Render will report
    `model_not_loaded` again.
 3. Do not commit `users.db`, `.env`, or secret keys.
-4. Commit + Push in GitHub Desktop. Check Changes includes the
-   model file if it changed / was missing.
+4. GitHub Desktop → Changes: check files are ticked, Summary
+   `Backend v4.2 fix predict Postgres bug`, **Commit to main**, then
+   **Push origin**.
 5. Render: Root Directory must be exactly `backend`.
    Start: `uvicorn app:app --host 0.0.0.0 --port $PORT`.
 6. Render → Environment: set the variables above, including
    `ALLOWED_ORIGINS` = your exact Netlify origin, no trailing `/`.
-7. Manual Deploy → Deploy latest commit. Wait, then open
+7. Render → **Manual Deploy → Deploy latest commit**. Wait, then open
    `https://phishguard-3nep.onrender.com/health` — must say
    `healthy`, `model_loaded: true`, and `/` must say version
-   `4.1.0`. `database: postgres` is recommended; SQLite on Render
+   `4.2.0`. `database: postgres` is recommended; SQLite on Render
    can be wiped on restart, losing accounts, tokens and orders.
 
 ## Local run
@@ -138,7 +164,7 @@ python -m venv .venv
 set ADMIN_API_KEY=<your local test key>
 .venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
-Or double-click `start-backend-v4.1.bat`.
+Or double-click `start-backend-v4.2.bat`.
 
 ## Honest limits
 - Manual approval is not instant and has fraud risk: always verify
