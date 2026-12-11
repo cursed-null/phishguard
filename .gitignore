@@ -14,7 +14,7 @@ users.db
 # GitHub blocks files over 100 MB and warns over 50 MB. Either:
 #   a) retrain it with backend/train_model.py (see GITHUB_SETUP.md), or
 #   b) use Git LFS: git lfs track "backend/models/*.joblib"
-backend/models/*.joblib
+
 
 # --- Python ---
 .venv/
