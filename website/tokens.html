@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Tokens — PhishGuard</title>
-  <meta name="description" content="PhishGuard tokens: 1 token = 1 extra URL scan beyond your monthly limit. See your balance and get token packs.">
+  <meta name="description" content="PhishGuard tokens are your subscription allowance: Free 5, Pro 100, Premium 1,000 tokens per month, Early Bird double. 1 successful scan = 1 token.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -15,7 +15,7 @@
       <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
       <div class="header-right">
         <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
-        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">0</span></a>
         <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
         <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
         <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
@@ -27,40 +27,38 @@
   <main class="wrap">
     <div class="page-head">
       <h1>Tokens</h1>
-      <p><strong>1 token = 1 extra scan.</strong> Tokens are for when you need one more check and do not want to use a monthly check or upgrade your plan.</p>
+      <p><strong>1 successful scan = 1 token.</strong> Tokens are your subscription allowance — there is no separate token balance to buy.</p>
     </div>
 
     <section class="card" data-tilt aria-label="Your token balance">
-      <h2>Your balance</h2>
-      <p><span id="token-balance" class="token-balance">5</span> <span class="muted">tokens</span></p>
-      <p class="muted">Every new visitor gets a 5-token welcome bonus. Your balance is saved in this browser (localStorage) for this demo — it is not stored on the backend yet.</p>
-      <p><a class="btn" href="scan.html">Use a token to scan →</a></p>
-      <p class="muted small">On the Scan page, tick “Pay with 1 token instead of a monthly check”. The token is spent only after a successful check.</p>
+      <h2>Your subscription tokens</h2>
+      <p><span id="token-balance" class="token-balance">0</span> <span class="muted">tokens left of</span> <span id="token-allowance">0</span> <span class="muted">this month</span></p>
+      <p class="muted">Log in to see your real balance. Free accounts start with 5 tokens (10 Early Bird). Buying Pro sets your balance to 100 tokens (200 Early Bird); Premium sets 1,000 (2,000 Early Bird).</p>
+      <p><a class="btn" href="scan.html">Scan a URL — 1 token →</a> <a class="btn btn-ghost" href="pricing.html">Upgrade plan →</a></p>
+      <p class="muted small" id="usage-remaining">Tokens refill to your plan allowance on the 1st of each month. Unused tokens do not accumulate.</p>
     </section>
 
-    <section aria-label="Token packs">
-      <div class="section-head"><h2>Get more tokens</h2><p class="muted">Demo packs — no payment is taken in this version. Clicking a pack adds the tokens to your balance straight away.</p></div>
+    <section aria-label="Token allowance by plan">
+      <div class="section-head"><h2>Tokens by subscription</h2><p class="muted">Pakistani manual payment: NayaPay, JazzCash, Easypaisa or Raast. Admin approval activates the plan and sets the token balance.</p></div>
       <div class="plan-grid">
-        <div class="plan-card" data-tilt><h3>10 tokens</h3><p class="plan-limit"><strong>10</strong> extra scans</p><p class="muted small">For a few extra checks.</p><button type="button" class="token-pack plan-btn btn-ghost" data-tokens="10">Get 10 tokens</button></div>
-        <div class="plan-card plan-popular" data-tilt><span class="popular-tag">MOST POPULAR</span><h3>50 tokens</h3><p class="plan-limit"><strong>50</strong> extra scans</p><p class="muted small">For a busy week of checking.</p><button type="button" class="token-pack plan-btn" data-tokens="50">Get 50 tokens</button></div>
-        <div class="plan-card" data-tilt><h3>100 tokens</h3><p class="plan-limit"><strong>100</strong> extra scans</p><p class="muted small">For heavy use.</p><button type="button" class="token-pack plan-btn btn-ghost" data-tokens="100">Get 100 tokens</button></div>
+        <div class="plan-card" data-tilt data-plan-card="free"><h3>Free</h3><p class="plan-limit"><strong>5</strong> tokens / month</p><p class="muted small">Early Bird: <strong>10</strong> tokens / month</p><p><strong>Rs 0/month</strong></p><p class="current-plan-tag muted small" hidden><strong>Current plan</strong></p><a class="btn btn-ghost" href="pricing.html">Choose Free</a></div>
+        <div class="plan-card plan-popular" data-tilt data-plan-card="pro"><span class="popular-tag">MOST POPULAR</span><h3>Pro</h3><p class="plan-limit"><strong>100</strong> tokens / month</p><p class="muted small">Early Bird: <strong>200</strong> tokens / month</p><p><strong>Rs 799/month</strong></p><p class="current-plan-tag muted small" hidden><strong>Current plan</strong></p><a class="btn" href="pricing.html">Pay Rs 799 — Pro, 100 tokens</a></div>
+        <div class="plan-card" data-tilt data-plan-card="premium"><h3>Premium</h3><p class="plan-limit"><strong>1,000</strong> tokens / month</p><p class="muted small">Early Bird: <strong>2,000</strong> tokens / month</p><p><strong>Rs 1,499/month</strong></p><p class="current-plan-tag muted small" hidden><strong>Current plan</strong></p><a class="btn btn-ghost" href="pricing.html">Pay Rs 1,499 — Premium, 1,000 tokens</a></div>
       </div>
     </section>
 
     <section class="card" data-tilt aria-label="How tokens work">
       <h2>How tokens work</h2>
       <ol class="steps">
-        <li><strong>Monthly checks come first.</strong> Your plan gives you Free 5, Pro 100, or Premium 1,000 checks a month (double for the first 100 users).</li>
-        <li><strong>Tokens are extra.</strong> Tick “Pay with 1 token” on the Scan page to spend 1 token for that check instead of a monthly check.</li>
-        <li><strong>Tokens never expire in this demo</strong> and they are not counted by the backend — they are a website-side demo layer.</li>
+        <li><strong>Your plan is your tokens.</strong> Free 5, Pro 100, Premium 1,000 tokens per month. First 100 users (Early Bird) get double: 10, 200, 2,000.</li>
+        <li><strong>1 successful scan uses 1 token.</strong> Failed scans do not use a token. At 0 tokens, scanning stops until you upgrade or tokens refill next month.</li>
+        <li><strong>Monthly refill, no accumulation.</strong> On the 1st of each month your balance refills to your plan allowance. Paid plans last 30 days from admin approval, then fall back to Free tokens (5, or 10 Early Bird).</li>
       </ol>
-      <h3>Honest limit — please read</h3>
-      <p class="muted">With <strong>Backend v3.1</strong>, a token <strong>does</strong> bypass the monthly limit: tick “Pay with 1 token” on the Scan page and the backend skips the 429 limit gate and does <em>not</em> count that check toward your monthly limit. The token is spent only after a successful check. This needs Backend v3.1 — against the older Backend v3 a token check still counts and still gets 429 at the limit.</p>
-    </section>
+      <h3>Honest limit</h3><p class="muted">Manual approval is not instant. Never send money if the payment page says details are not configured yet. Keep your TRX ID; each TRX ID can be used only once.</p></section>
 
-    <section class="card" data-tilt aria-label="Token history">
-      <h2>Token history</h2>
-      <ul id="token-history-list" class="history"><li class="muted">No token activity yet. Your welcome bonus is 5 tokens.</li></ul>
+    <section class="card" data-tilt aria-label="Token rules">
+      <h2>Token rules</h2>
+      <ul id="token-history-list" class="history"><li class="muted">Token balance is stored on the server and shown in the top bar, Account and this page — always the same number.</li></ul>
     </section>
   </main>
 
@@ -70,9 +68,11 @@
       <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
       <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
     </div>
-    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Tokens are a website-side demo — no payment is taken. Token balance lives in this browser only (localStorage), not on the server.</p></div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v7.5 · Safe &amp; Smooth · Tokens are server-side. Pakistani manual payment; international later.</p></div>
+      <div class="wrap"><p class="muted small"><a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refund.html">Refund</a> · <a href="contact.html">Contact</a> · <a href="payment.html">My payments</a></p></div>
   </footer>
   <script src="nav.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
   <script src="tilt.js"></script>
 </body>

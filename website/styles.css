@@ -299,3 +299,8 @@ th { color: var(--muted); font-size: 13px; }
   [data-tilt], [data-tilt]:hover { transform: none !important; }
   .result { animation: none; }
 }
+
+/* Admin users table (v7.4) */
+.admin-users-table th, .admin-users-table td { border: 1px solid var(--border, #e2e8f0); padding: 8px 10px; text-align: left; word-break: break-word; }
+.admin-users-table th { background: var(--surface-muted, #f1f5f9); }
+#admin-users-box { overflow-x: auto; }

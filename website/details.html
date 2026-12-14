@@ -15,7 +15,7 @@
       <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
       <div class="header-right">
         <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
-        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">0</span></a>
         <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
         <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
         <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
@@ -33,9 +33,9 @@
     <section class="card" data-tilt>
       <h2>The flow</h2>
       <ol class="steps">
-        <li><strong>You sign up and log in.</strong> Your plan gives you a monthly number of URL checks — Free 5, Pro 100, Premium 1,000 (double for the first 100 users).</li>
+        <li><strong>You sign up and log in.</strong> Your plan gives you subscription tokens — Free 5, Pro 100, Premium 1,000 tokens/month (double for the first 100 users: 10, 200, 2,000). 1 successful scan = 1 token.</li>
         <li><strong>You paste a URL.</strong> Only the URL text leaves this page, with your login token.</li>
-        <li><strong>The backend scores it.</strong> <code>POST /predict</code> first checks your monthly limit, then extracts 10 URL features and runs the ExtraTrees model, then adds a lookalike / brand check on top. If you have used up your checks, it says so and does not run the model.</li>
+        <li><strong>The backend scores it.</strong> <code>POST /predict</code> first checks you have at least 1 token, then extracts 10 URL features and runs the ExtraTrees model, then adds a lookalike / brand check on top. A successful scan uses exactly 1 token. At 0 tokens it says so and does not run the model.</li>
         <li><strong>You get a verdict.</strong> Safe under 35%, Suspicious from 35% to under 75%, Phishing at 75% and up — with a % score and human-readable reasons, every time.</li>
       </ol>
     </section>
@@ -98,7 +98,7 @@
         <li><strong>Probabilities are raw model vote fractions</strong>, not calibrated probabilities.</li>
         <li><strong>URL-only:</strong> the model never fetches the page. A clean-looking URL hosting a phishing page can be missed. (The extension v3 adds page-content checks on top; this website does not.)</li>
         <li><strong>Bare <code>example.com</code> is a known miss</strong> (Phishing 1.00) — use <code>www.example.com</code> (Safe 0.24) in demos.</li>
-        <li><strong>Local demo:</strong> this site calls <code>http://127.0.0.1:8000</code>. Hosting it publicly needs a server, restricted CORS and rate limiting — and a real payment system before charging for Pro / Premium.</li>
+        <li><strong>Live hosting:</strong> this site calls the PhishGuard backend API over HTTPS (address set in <code>config.js</code>), with CORS restricted to this website. Pakistani manual payment is handled by the backend with admin approval; international payment is not integrated yet.</li>
       </ul>
       <p><a class="btn" href="scan.html">Try it yourself →</a></p>
     </section>
@@ -110,9 +110,11 @@
       <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
       <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
     </div>
-    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Backend v3.1 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v7.5 · Safe &amp; Smooth · Backend v4.6 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+      <div class="wrap"><p class="muted small"><a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refund.html">Refund</a> · <a href="contact.html">Contact</a> · <a href="payment.html">My payments</a></p></div>
   </footer>
   <script src="nav.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
   <script src="tilt.js"></script>
 </body>

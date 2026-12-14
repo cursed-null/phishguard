@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Log in — PhishGuard</title>
-  <meta name="description" content="Log in to PhishGuard to check URLs, see your usage and manage your plan.">
+  <meta name="description" content="Log in to PhishGuard to check URLs, see your tokens and manage your plan.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -15,7 +15,7 @@
       <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
       <div class="header-right">
         <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
-        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">0</span></a>
         <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
         <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
         <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
@@ -25,17 +25,30 @@
   </header>
 
   <main class="wrap">
-    <div class="page-head"><h1>Welcome back</h1><p>Log in to check URLs, see your usage, and manage your plan.</p></div>
+    <div class="page-head"><h1>Welcome back</h1><p>Log in to check URLs, see your tokens, and manage your plan.</p></div>
     <section class="card" data-tilt style="max-width:560px" aria-label="Log in">
+      <div id="google-login-box" style="margin:0 0 14px">
+        <div id="google-button" style="display:flex;justify-content:center"></div>
+        <p id="google-login-note" class="muted small" style="text-align:center"></p>
+        <p class="muted small" style="text-align:center">— or with email and password —</p>
+      </div>
       <form id="auth-form" data-mode="login" novalidate>
         <label for="auth-email">Email</label>
         <input type="email" id="auth-email" placeholder="you@example.com" autocomplete="email" required>
         <label for="auth-password">Password</label>
         <input type="password" id="auth-password" placeholder="Your password" autocomplete="current-password" required>
+        <div id="turnstile-box" style="margin:12px 0"></div>
         <button type="submit" id="auth-submit" style="width:100%">Log in</button>
       </form>
+      <div id="auth-message" class="notice-box" hidden></div>
       <div id="auth-error" class="error-box" hidden></div>
-      <p class="muted small">No account yet? <a href="signup.html">Sign up free</a> — 5 checks a month, 10 if you are one of the first 100 users.</p>
+      <div id="resend-verification-box" hidden>
+        <p class="muted small">Did not get the verification email? Check spam, then resend it:</p>
+        <button type="button" id="resend-verification-btn" class="btn btn-ghost">Resend verification email</button>
+        <div id="resend-verification-msg" class="notice-box" hidden></div>
+      </div>
+      <p class="muted small"><a href="forgot-password.html">Forgot password?</a></p>
+      <p class="muted small">No account yet? <a href="signup.html">Sign up free</a> — 5 tokens a month, 10 if you are one of the first 100 users.</p>
       <p class="muted small">Your session lasts 7 days. After that, log in again.</p>
     </section>
   </main>
@@ -46,9 +59,11 @@
       <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
       <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
     </div>
-    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Backend v3.1 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v7.5 · Safe &amp; Smooth · Backend v4.6 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+      <div class="wrap"><p class="muted small"><a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refund.html">Refund</a> · <a href="contact.html">Contact</a> · <a href="payment.html">My payments</a></p></div>
   </footer>
   <script src="nav.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
   <script src="tilt.js"></script>
 </body>

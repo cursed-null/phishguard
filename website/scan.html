@@ -15,7 +15,7 @@
       <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
       <div class="header-right">
         <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
-        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">0</span></a>
         <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
         <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
         <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
@@ -40,12 +40,11 @@
           <button type="button" id="clear-button" class="btn btn-secondary">Clear</button>
         </div>
         <p class="hint">Tip: you can paste a bare domain like <code>google.com</code> — https:// is added for you.</p>
-        <p><label class="plan-radio"><input type="checkbox" id="use-token"> <span id="use-token-label">Pay with 1 token instead of a monthly check</span></label></p>
-        <p class="hint">Tokens are a website-side demo: 1 token = 1 extra scan. Your token balance is shown on the <a href="tokens.html">Tokens page</a> and in your <a href="account.html">Account</a>. With Backend v3.1, a token check skips the monthly limit and is not counted toward it — so it works even when you have used up your monthly checks.</p>
+        <p class="hint"><strong>1 successful scan = 1 token.</strong> Your token balance is your subscription allowance (Free 5, Pro 100, Premium 1,000/month; Early Bird double), shown in the top bar, on the <a href="tokens.html">Tokens page</a> and in your <a href="account.html">Account</a>. Failed scans do not use a token.</p>
       </form>
 
       <div id="login-required" class="notice-box" hidden>
-        <strong>Log in first.</strong> <a href="login.html">Log in</a> or <a href="signup.html">sign up free</a> — then you can check URLs. Your first 5 checks a month are free (10 if you are one of the first 100 users).
+        <strong>Log in first.</strong> <a href="login.html">Log in</a> or <a href="signup.html">sign up free</a> — then you can check URLs. Your first 5 tokens a month are free (10 if you are one of the first 100 users).
       </div>
 
       <div id="loading" class="loading" hidden><span class="spinner" aria-hidden="true"></span> Checking with the backend…</div>
@@ -68,7 +67,7 @@
 
     <section class="card" data-tilt aria-labelledby="demo-heading">
       <h2 id="demo-heading">Try a demo URL</h2>
-      <p class="muted">Click one — it fills the box above and checks it (uses 1 check from your monthly limit). The fake phishing domains below do <strong>not</strong> exist as real websites, so do not expect them to load in a browser tab — the detector scores the URL text itself. Paste them here instead of visiting them.</p>
+      <p class="muted">Click one — it fills the box above and checks it (uses 1 token). The fake phishing domains below do <strong>not</strong> exist as real websites, so do not expect them to load in a browser tab — the detector scores the URL text itself. Paste them here instead of visiting them.</p>
       <h3>Safe — expect a green result</h3>
       <div class="demo-grid">
         <button type="button" class="demo-btn" data-url="https://www.google.com/" data-expected="Safe">www.google.com</button>
@@ -105,9 +104,11 @@
       <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
       <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
     </div>
-    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Backend v3.1 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v7.5 · Safe &amp; Smooth · Backend v4.6 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · A safety product — do not enter real passwords on test sites.</p></div>
+      <div class="wrap"><p class="muted small"><a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refund.html">Refund</a> · <a href="contact.html">Contact</a> · <a href="payment.html">My payments</a></p></div>
   </footer>
   <script src="nav.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
   <script src="tilt.js"></script>
 </body>

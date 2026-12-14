@@ -1,0 +1,17 @@
+# PhishGuard Website v7.4 — Netlify configuration (see DEPLOY_FREE.md).
+# No build step: this is plain HTML / CSS / JavaScript. Netlify
+# serves this folder exactly as it is. Do NOT add a build command.
+[build]
+  publish = "."
+  command = ""
+
+# Single-page-app fallbacks are NOT used: this site has 9 real
+# HTML pages (index, scan, pricing, tokens, account, about,
+# details, login, signup), so every page must be served as itself.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+# Security headers live in the _headers file (CSP, frame
+# protection, referrer/permissions policy) — Netlify applies
+# both. Admin page is pg-control-panel.html (unlinked, noindex).

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Pricing — PhishGuard</title>
-  <meta name="description" content="PhishGuard plans: Free 5 URL checks a month, Pro 100, Premium 1,000. The first 100 users get double limits.">
+  <meta name="description" content="PhishGuard plans: Free 5 URL tokens a month, Pro 100, Premium 1,000. The first 100 users get double tokens.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -15,7 +15,7 @@
       <nav class="main-nav" id="main-nav" aria-label="Main navigation"><a href="index.html" data-nav="index">Home</a><a href="scan.html" data-nav="scan">Scan</a><a href="pricing.html" data-nav="pricing">Pricing</a><a href="tokens.html" data-nav="tokens">Tokens</a><a href="about.html" data-nav="about">About</a><a href="details.html" data-nav="details">Details</a></nav>
       <div class="header-right">
         <div class="backend-status" role="status"><span class="dot" id="backend-dot"></span><span id="backend-status-text">Checking backend…</span></div>
-        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">5</span></a>
+        <a class="token-chip" href="tokens.html">Tokens: <span id="token-balance-nav">0</span></a>
         <a id="nav-login" class="btn btn-ghost btn-small" href="login.html">Log in</a>
         <a id="nav-signup" class="btn btn-small" href="signup.html">Sign up</a>
         <a id="nav-account" class="btn btn-ghost btn-small" href="account.html" hidden>Account</a>
@@ -27,16 +27,17 @@
   <main class="wrap">
     <div class="page-head">
       <h1>Pricing</h1>
-      <p>Simple monthly plans. No hidden limits, no surprise charges. Usage resets on the 1st of every month, and the first 100 users get <strong>double</strong> limits.</p>
+      <p>Pakistani manual payment: NayaPay, JazzCash, Easypaisa or Raast. Send exact amount, submit TRX ID, admin approves, then plan activates for 30 days. International payment is not integrated yet. Tokens refill on the 1st of every month, and the first 100 users get <strong>double tokens</strong>. 1 successful scan = 1 token.</p>
     </div>
 
+    <section class="card"><h2>Pay in Pakistan</h2><label>Payment method <select id="payment-method"><option value="nayapay">NayaPay</option><option value="jazzcash">JazzCash</option><option value="easypaisa">Easypaisa</option><option value="raast">Raast / bank transfer</option></select></label><p class="muted small">Account number is shown on the next page after you create an order, only if the owner configured it on the backend.</p></section>
     <section aria-label="Plans">
       <div class="plan-grid">
         <div class="plan-card" data-tilt data-plan-card="free">
           <h3>Free</h3>
-          <p class="plan-limit"><strong>5</strong> checks / month</p>
+          <p class="plan-limit"><strong>5</strong> tokens / month</p>
           <p class="muted small">Early Bird: <strong>10</strong> / month</p>
-          <p>For trying PhishGuard out.</p>
+          <p><strong>Rs 0/month</strong></p><p>For trying PhishGuard out.</p>
           <p class="muted small">✓ Safe / Suspicious / Phishing verdicts<br>✓ Score + reasons<br>✓ Scan history</p>
           <p class="current-plan-tag muted small" hidden><strong>This is your current plan.</strong></p>
           <button type="button" class="plan-btn btn-ghost" data-plan="free">Choose Free</button>
@@ -44,21 +45,21 @@
         <div class="plan-card plan-popular" data-tilt data-plan-card="pro">
           <span class="popular-tag">MOST POPULAR</span>
           <h3>Pro</h3>
-          <p class="plan-limit"><strong>100</strong> checks / month</p>
+          <p class="plan-limit"><strong>100</strong> tokens / month</p>
           <p class="muted small">Early Bird: <strong>200</strong> / month</p>
-          <p>For regular, everyday use.</p>
-          <p class="muted small">✓ Everything in Free<br>✓ 20× more checks<br>✓ Priority for new features</p>
+          <p><strong>Rs 799/month</strong></p><p>For regular, everyday use.</p>
+          <p class="muted small">✓ Everything in Free<br>✓ 20× more tokens<br>✓ Priority for new features</p>
           <p class="current-plan-tag muted small" hidden><strong>This is your current plan.</strong></p>
-          <button type="button" class="plan-btn" data-plan="pro">Choose Pro</button>
+          <button type="button" class="plan-btn" data-plan="pro">Pay Rs 799 — Pro</button>
         </div>
         <div class="plan-card" data-tilt data-plan-card="premium">
           <h3>Premium</h3>
-          <p class="plan-limit"><strong>1,000</strong> checks / month</p>
+          <p class="plan-limit"><strong>1,000</strong> tokens / month</p>
           <p class="muted small">Early Bird: <strong>2,000</strong> / month</p>
-          <p>For heavy use and teams.</p>
-          <p class="muted small">✓ Everything in Pro<br>✓ 200× more checks than Free<br>✓ For shared / team use</p>
+          <p><strong>Rs 1,499/month</strong></p><p>For heavy use and teams.</p>
+          <p class="muted small">✓ Everything in Pro<br>✓ 200× more tokens than Free<br>✓ For shared / team use</p>
           <p class="current-plan-tag muted small" hidden><strong>This is your current plan.</strong></p>
-          <button type="button" class="plan-btn btn-ghost" data-plan="premium">Choose Premium</button>
+          <button type="button" class="plan-btn btn-ghost" data-plan="premium">Pay Rs 1,499 — Premium</button>
         </div>
       </div>
     </section>
@@ -66,20 +67,20 @@
     <section class="card" data-tilt aria-label="How plans work">
       <h2>How plans work</h2>
       <table>
-        <tr><th>Counting</th><td>The backend counts every successful check per user per calendar month. Usage resets on the 1st. A blocked check (over the limit) does not run the model and is not counted.</td></tr>
-        <tr><th>Early Bird</th><td>The first 100 registered users get double their monthly limit, plus a badge on their account.</td></tr>
-        <tr><th>Out of checks?</th><td>Upgrade above, wait for next month, or use a <a href="tokens.html">token</a> for an extra scan.</td></tr>
-        <tr><th>Payment</th><td>Not included in this version — changing plan is a demo switch. Real payment (for example Stripe) is future work. Do not charge real money with this version.</td></tr>
+        <tr><th>Counting</th><td>Tokens are your subscription allowance: Free 5, Pro 100, Premium 1,000 tokens/month. Every successful scan uses exactly 1 token. Tokens refill to your plan allowance on the 1st; unused tokens do not accumulate. At 0 tokens the model is not run.</td></tr>
+        <tr><th>Early Bird</th><td>The first 100 registered users get double their tokens, plus a badge on their account.</td></tr>
+        <tr><th>Out of tokens?</th><td>Upgrade above for more tokens, or wait for the monthly refill. See the <a href="tokens.html">Tokens page</a> for the full table.</td></tr>
+        <tr><th>Payment</th><td>Pakistani manual payment: choose method below, create order, send exact amount to the configured account shown on the payment page, submit TRX ID. Admin verifies in wallet/bank app and approves; only then the plan activates for 30 days and token balance is set to the plan allowance (Pro 100, Premium 1,000; Early Bird double). If payment details show "not configured yet", do not send money. International (Polar) is planned later, not integrated yet.</td></tr>
       </table>
       <p class="muted small">If you are not logged in, choosing a plan takes you to sign up with that plan already selected.</p>
     </section>
 
     <section class="card" data-tilt id="account-card" aria-label="Your account">
-      <h2>Your account</h2>
-      <p><strong id="usage-email">—</strong> <span id="usage-plan-badge" class="plan-badge">Free</span> <span id="usage-early-badge" class="early-badge" hidden>🐣 Early Bird ×2 — double limit!</span></p>
-      <p><strong id="usage-text">— used this month</strong> <span class="muted small" id="usage-reset">Resets 1st of next month</span></p>
+      <h2>Your tokens</h2>
+      <p><strong id="usage-email">—</strong> <span id="usage-plan-badge" class="plan-badge">Free</span> <span id="usage-early-badge" class="early-badge" hidden>🐣 Early Bird ×2 — double tokens!</span></p>
+      <p><strong id="usage-text">— tokens left</strong> <span class="muted small" id="usage-reset">Resets 1st of next month</span></p>
       <div class="usage-bar"><div id="usage-fill" class="usage-fill"></div></div>
-      <p class="muted small" id="usage-remaining">Log in to see your usage.</p>
+      <p class="muted small" id="usage-remaining">Log in to see your token balance.</p>
       <p><a href="account.html">Go to your Account dashboard →</a></p>
     </section>
   </main>
@@ -90,9 +91,11 @@
       <div><h3>Product</h3><ul><li><a href="scan.html">Scan a URL</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="tokens.html">Tokens</a></li><li><a href="account.html">Account</a></li></ul></div>
       <div><h3>Learn</h3><ul><li><a href="about.html">About</a></li><li><a href="details.html">How it works</a></li><li><a href="login.html">Log in</a></li><li><a href="signup.html">Sign up</a></li></ul></div>
     </div>
-    <div class="wrap"><p class="muted small">PhishGuard Website v6 · Safe &amp; Smooth · Backend v3.1 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · Demo — no payment is taken.</p></div>
+    <div class="wrap"><p class="muted small">PhishGuard Website v7.5 · Safe &amp; Smooth · Backend v4.6 (ExtraTrees) · Dataset: PhiUSIIL, UCI 967 · Manual Pakistani payment with admin approval.</p></div>
+      <div class="wrap"><p class="muted small"><a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refund.html">Refund</a> · <a href="contact.html">Contact</a> · <a href="payment.html">My payments</a></p></div>
   </footer>
   <script src="nav.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
   <script src="tilt.js"></script>
 </body>
