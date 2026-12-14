@@ -1,4 +1,4 @@
-# PhishGuard Backend v4.2 — Render deployment (Pakistani manual payments) (see DEPLOY_FREE.md).
+# PhishGuard Backend v4.6 — Render deployment (Pakistani manual payments) (see DEPLOY_FREE.md).
 # In the Render dashboard: New + > Web Service > deploy this folder
 # (or connect your GitHub repo and point it at this folder).
 # Then set the two environment variables below in the dashboard.
@@ -29,4 +29,24 @@ services:
       - key: PAYMENT_EASYPAISA_ACCOUNT
         sync: false
       - key: PAYMENT_RAAST_IBAN
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: ENABLE_API_DOCS
+        value: "false"
+      - key: DATABASE_URL_APP
+        sync: false
+      - key: ADMIN_TOTP_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: SITE_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
         sync: false

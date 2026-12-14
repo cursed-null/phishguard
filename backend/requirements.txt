@@ -1,4 +1,8 @@
-# PhishGuard backend v3 — dependencies (same as v2)
+# PhishGuard Backend v4.5 — dependencies.
+# v4.4 security hardening: psycopg[binary] 3.2.4 -> 3.2.13 (patch
+# update, cp312 wheel). sklearn/numpy/pandas pins intentionally
+# UNCHANGED: the trained model depends on them and numpy 2.5.5
+# requires Python >=3.12 (Render PYTHON_VERSION=3.12.0).
 # Install:  python -m venv .venv && .venv/bin/pip install -r requirements.txt
 # Versions pinned from the environment the model was trained in.
 # v3 adds NO new dependencies: accounts use Python stdlib only
@@ -17,4 +21,8 @@ scipy==1.18.1
 # when DATABASE_URL is set (live hosting). Local SQLite runs
 # never import it. psycopg[binary] is the binary wheel of
 # psycopg (v3) — no C compiler needed on Render.
-psycopg[binary]==3.2.4
+psycopg[binary]==3.2.13
+# v4.5 Continue with Google: verifies Google ID tokens
+# server-side (signature/audience/issuer/expiry). Uses the
+# requests transport already pinned above. No client secret.
+google-auth==2.63.5

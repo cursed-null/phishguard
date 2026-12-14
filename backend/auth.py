@@ -1,4 +1,4 @@
-"""PhishGuard backend v4.2 — accounts: plans, password hashing, unified scan tokens.
+"""PhishGuard backend v4.5 — accounts: plans, password hashing, unified scan tokens.
 
 Unified scan tokens = subscription allowance (user correction
 2026-12-11). 1 successful scan consumes exactly 1 token. There is

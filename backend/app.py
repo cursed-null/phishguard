@@ -1,4 +1,8 @@
-"""PhishGuard backend v4.2 — Pakistani manual payments + unified scan tokens.
+"""PhishGuard backend v4.6 — email verification, password reset,
+admin TOTP 2FA, optional Redis rate limiting and Postgres RLS,
+on top of v4.5 (Google login, Turnstile, manual NayaPay payments,
+unified scan tokens). Every v4.6 feature is env-gated: with none
+of the new env vars set, behaviour is exactly v4.5.
 
 UNIFIED TOKENS (user correction 2026-12-11): tokens ARE the
 subscription allowance. 1 successful scan = 1 token. There is no
@@ -43,6 +47,12 @@ Endpoints:
     GET  /health        status + model_loaded (public)
     POST /auth/signup   {email, password} -> token + user (starts Free)
     POST /auth/login    {email, password} -> token + user
+    POST /auth/google   {id_token} -> token + user (Continue with Google)
+    GET  /auth/config   which optional features are configured (booleans only)
+    POST /auth/verify-email        {token} (only when email is configured)
+    POST /auth/resend-verification {email} (enumeration-safe)
+    POST /auth/forgot-password     {email} (enumeration-safe)
+    POST /auth/reset-password      {token, new_password}
     GET  /auth/me       Bearer token -> plan, token_balance, token_allowance
     POST /auth/plan     Bearer token, {plan} -> downgrade to Free only (402 for paid)
     GET  /payments/config
@@ -50,28 +60,54 @@ Endpoints:
     GET  /payments/orders            my orders
     POST /payments/orders/{ref}/submit   submit TRX ID
     GET  /admin/payments             X-Admin-Key
+    GET  /admin/users                X-Admin-Key (no passwords, ever)
+    GET  /admin/audit-log            X-Admin-Key (admin action history)
     POST /admin/payments/{ref}/approve|reject
     POST /predict       Bearer token REQUIRED, {url, use_token?}
                         1 successful scan = 1 token
 
 Passwords: PBKDF2-HMAC-SHA256, 200,000 iterations, per-user salt.
 Sessions: opaque tokens, 7-day expiry.
+Email (v4.6, optional): Resend API when RESEND_API_KEY is set.
+New email signups then must verify (24h single-use link) before
+login, and password reset (30min single-use link) is available.
+Only SHA-256 hashes of those tokens are stored. Existing users
+are grandfathered verified; Google accounts are verified.
+Admin (v4.6): X-Admin-Key plus, when ADMIN_TOTP_SECRET is set, a
+valid X-Admin-TOTP authenticator code. Failed admin auth is
+audit-logged (reason only, never the key/code).
+Rate limiting (v4.6): Upstash Redis REST when configured, with
+automatic fallback to the in-memory limiter on any Redis error —
+never unlimited.
+RLS (v4.6): user-scoped queries use DATABASE_URL_APP (restricted
+role + app.user_id session setting) when set; see rls_setup.sql.
 
 Run:  uvicorn app:app --host 127.0.0.1 --port 8000
 """
 
+import base64
+import hashlib
+import hmac
+import json
 import os
+import struct
 import re
+import threading
+import time
+import urllib.parse
+import urllib.request
+from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 import secrets
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl
+from starlette.responses import JSONResponse
 
 from detector import PhishGuardDetector, SAFE_THRESHOLD, PHISHING_THRESHOLD
-from db import DB_LABEL, DB_TYPE, count_users, get_connection, init_db
+from db import DB_LABEL, DB_TYPE, count_users, get_app_connection, get_connection, init_db, rls_mode
 from auth import (
     PLANS,
     PLAN_PRICES_PKR,
@@ -92,11 +128,49 @@ from auth import (
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_FILE = BASE_DIR / "models" / "phishing_model.joblib"
 
+# API docs are OFF in production by default (security hardening
+# v4.4): /docs, /redoc and /openapi.json return 404 unless the
+# owner explicitly sets ENABLE_API_DOCS=true (local dev only).
+_ENABLE_DOCS = os.environ.get("ENABLE_API_DOCS", "").strip().lower() in ("1", "true", "yes")
 app = FastAPI(
     title="PhishGuard API",
     description="Phishing URL detection with accounts — Safe / Suspicious / Phishing",
-    version="4.2.0",
+    version="4.6.0",
+    docs_url="/docs" if _ENABLE_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_DOCS else None,
 )
+
+# ---------- security headers + request body size cap ----------
+# Added BEFORE CORS middleware below so CORS stays outermost and
+# its headers are present even on 413/429 error responses.
+_MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", "16384"))
+
+@app.middleware("http")
+async def security_headers_and_body_cap(request: Request, call_next):
+    length = request.headers.get("content-length")
+    if length:
+        try:
+            too_big = int(length) > _MAX_BODY_BYTES
+        except ValueError:
+            too_big = False
+        if too_big:
+            response = JSONResponse(
+                status_code=413,
+                content={"detail": "Request body too large."},
+            )
+        else:
+            response = await call_next(request)
+    else:
+        response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    # This is a JSON API: no scripts/styles/frames of its own.
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    return response
+
 
 # CORS — who may call this API from a browser.
 # Set ALLOWED_ORIGINS in the environment (Render dashboard) to
@@ -140,40 +214,496 @@ class URLRequest(BaseModel):
 
 
 class SignupRequest(BaseModel):
-    email: str
-    password: str
-    plan: str = "free"
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=128)
+    plan: str = Field(default="free", max_length=32)
+    turnstile_token: str | None = Field(default=None, max_length=4096)
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=128)
+    turnstile_token: str | None = Field(default=None, max_length=4096)
+
+
+class GoogleLoginRequest(BaseModel):
+    # Google Identity Services ID token (JWT). Long but bounded;
+    # the 16 KB body cap also applies.
+    id_token: str = Field(max_length=8192)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(default="", max_length=256)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: str = Field(default="", max_length=254)
+    turnstile_token: str | None = Field(default=None, max_length=4096)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(default="", max_length=254)
+    turnstile_token: str | None = Field(default=None, max_length=4096)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(default="", max_length=256)
+    new_password: str = Field(default="", max_length=128)
 
 
 class PlanRequest(BaseModel):
-    plan: str
+    plan: str = Field(max_length=32)
 
 
 class OrderRequest(BaseModel):
-    order_type: str = "plan"  # only "plan" in v4.1 (no token packs)
-    plan: str | None = None
+    order_type: str = Field(default="plan", max_length=32)  # only "plan" (no token packs)
+    plan: str | None = Field(default=None, max_length=32)
     token_amount: int | None = None
-    method: str = "nayapay"
+    method: str = Field(default="nayapay", max_length=32)
 
 
 class SubmitPaymentRequest(BaseModel):
-    trx_id: str
-    sender_name: str = ""
-    sender_number: str = ""
+    trx_id: str = Field(max_length=64)
+    sender_name: str = Field(default="", max_length=100)
+    sender_number: str = Field(default="", max_length=32)
 
 
 class RejectRequest(BaseModel):
-    reason: str = ""
+    reason: str = Field(default="", max_length=500)
 
 
 # ---------- helpers ----------
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+# ---------- rate limiting (v4.4, Redis option v4.6) ----------
+# Default: in-memory sliding window, per client IP (plus email for
+# login). Honest limit: counters live in this process only — they
+# reset on restart and are per-instance.
+# v4.6: when UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN are
+# set, counters live in Upstash Redis (shared across instances and
+# restarts) via its REST pipeline API — no extra dependency. Keys
+# are SHA-256 hashes, so no raw IP/email is stored in Redis. ANY
+# Redis error falls back to the in-memory limiter for that request:
+# a Redis outage must never mean "unlimited".
+# Limits are env-configurable as "count/window_seconds" so tests
+# (and the owner) can tune them without code changes:
+#   RATE_LIMIT_LOGIN=10/300  RATE_LIMIT_SIGNUP=5/3600
+#   RATE_LIMIT_PREDICT=60/60 RATE_LIMIT_ADMIN=30/300
+# Defaults are generous for a human/demo (login 10 tries per
+# 5 minutes per IP+email stops password guessing without locking
+# out a person who mistypes; predict 60/min is far above manual
+# checking; signup 5/hour/IP slows fake-account farming).
+_RATE_BUCKETS: dict[str, deque] = defaultdict(deque)
+_RATE_LOCK = threading.Lock()
+
+def _client_ip(request: Request) -> str:
+    # Render sits behind a proxy: the real client is the first
+    # X-Forwarded-For entry. Fall back to the socket peer locally.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+def _rate_limit_backend() -> str:
+    if (os.environ.get("UPSTASH_REDIS_REST_URL") or "").strip() and \
+            (os.environ.get("UPSTASH_REDIS_REST_TOKEN") or "").strip():
+        return "redis"
+    return "memory"
+
+
+def _redis_rate_limit(bucket: str, ip: str, extra: str, count: int, window: int):
+    """True if allowed, raises 429 if over, raises on Redis error
+    (caller then falls back to the in-memory limiter)."""
+    base = (os.environ.get("UPSTASH_REDIS_REST_URL") or "").strip().rstrip("/")
+    token = (os.environ.get("UPSTASH_REDIS_REST_TOKEN") or "").strip()
+    digest = hashlib.sha256(f"{bucket}:{ip}:{extra}".encode()).hexdigest()[:32]
+    key = "pg:rl:" + digest
+    body = json.dumps([["INCR", key],
+                       ["EXPIRE", key, window, "NX"],
+                       ["TTL", key]]).encode()
+    req = urllib.request.Request(
+        base + "/pipeline", data=body, method="POST",
+        headers={"Authorization": f"Bearer {token}",
+                 "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=3) as resp:
+        results = json.loads(resp.read().decode("utf-8", "replace"))
+    hits = int(results[0]["result"])
+    ttl = int(results[2]["result"])
+    if hits > count:
+        retry = ttl if ttl > 0 else window
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many requests. Please wait {retry} seconds and try again.",
+            headers={"Retry-After": str(retry)},
+        )
+    return True
+
+
+def _rate_limit(request: Request, bucket: str, env_name: str,
+                default_count: int, default_window: int, extra: str = ""):
+    raw = os.environ.get(env_name, "").strip()
+    count, window = default_count, default_window
+    if raw:
+        try:
+            c, w = raw.split("/", 1)
+            count, window = max(1, int(c)), max(1, int(w))
+        except Exception:
+            pass
+    if _rate_limit_backend() == "redis":
+        try:
+            _redis_rate_limit(bucket, _client_ip(request), extra, count, window)
+            return
+        except HTTPException:
+            raise  # genuine 429 from Redis — not a Redis failure
+        except Exception:
+            pass  # Redis unreachable/broken: fall back to memory below
+    key = f"{bucket}:{_client_ip(request)}:{extra}"
+    now = time.monotonic()
+    with _RATE_LOCK:
+        hits = _RATE_BUCKETS[key]
+        while hits and hits[0] <= now - window:
+            hits.popleft()
+        if len(hits) >= count:
+            retry = max(1, int(window - (now - hits[0])) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many requests. Please wait {retry} seconds and try again.",
+                headers={"Retry-After": str(retry)},
+            )
+        hits.append(now)
+
+# ---------- Cloudflare Turnstile CAPTCHA (v4.4) ----------
+# Active only when TURNSTILE_SECRET_KEY is set in the environment
+# (Render). When set, signup/login FAIL CLOSED: missing token ->
+# 400, invalid/unverifiable token -> 403. When unset, verification
+# is skipped so local dev/tests and the pre-Turnstile live site
+# keep working — /payments/config reports captcha_configured so
+# the owner can confirm it is really on. The secret must NEVER be
+# in GitHub/chat; the website only gets the public site key.
+_TURNSTILE_VERIFY_URL = os.environ.get(
+    "TURNSTILE_VERIFY_URL",
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+)
+
+def _verify_turnstile(request: Request, token: str | None):
+    secret = (os.environ.get("TURNSTILE_SECRET_KEY") or "").strip()
+    if not secret:
+        return  # CAPTCHA not configured yet — documented in SECURITY.md
+    if not token:
+        raise HTTPException(status_code=400,
+                            detail="CAPTCHA verification is required. Please complete the CAPTCHA and try again.")
+    data = urllib.parse.urlencode({
+        "secret": secret,
+        "response": token,
+        "remoteip": _client_ip(request),
+    }).encode()
+    try:
+        req = urllib.request.Request(_TURNSTILE_VERIFY_URL, data=data)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            result = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        raise HTTPException(status_code=403,
+                            detail="CAPTCHA verification failed. Please try again.")
+    if not result.get("success"):
+        raise HTTPException(status_code=403,
+                            detail="CAPTCHA verification failed. Please try again.")
+
+# ---------- Continue with Google (v4.5) ----------
+# Google Identity Services ID-token flow: the browser gets a
+# Google-signed ID token and posts it here ONCE. The backend
+# verifies it server-side with the google-auth library (signature
+# against Google's public keys, audience == GOOGLE_CLIENT_ID,
+# issuer, expiry) and then issues PhishGuard's own 7-day session
+# token. The Google token is never stored and never used again.
+# No client secret is needed for this flow and none is stored.
+# GOOGLE_CLIENT_ID is the PUBLIC web client ID (same value as in
+# website config.js); it lives in Render Environment so the owner
+# can change it without a code edit. Unset -> 503, honest.
+# Only email + sub (Google's stable user id) are used. Name and
+# profile picture claims are NOT stored.
+# GOOGLE_TOKENINFO_URL is a TEST-ONLY override (stub server in the
+# test suite, same pattern as TURNSTILE_VERIFY_URL). Leave it
+# unset in production so the google-auth library path is used.
+
+def _verify_google_id_token(id_token: str, client_id: str) -> dict:
+    """Return verified Google claims or raise HTTPException 401."""
+    tokeninfo_url = (os.environ.get("GOOGLE_TOKENINFO_URL") or "").strip()
+    if tokeninfo_url:
+        # Test stub path: still check audience/issuer/expiry here.
+        try:
+            url = tokeninfo_url + "?" + urllib.parse.urlencode({"id_token": id_token})
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                claims = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception:
+            raise HTTPException(status_code=401,
+                                detail="Google sign-in could not be verified. Please try again.")
+        if claims.get("aud") != client_id:
+            raise HTTPException(status_code=401,
+                                detail="Google sign-in could not be verified. Please try again.")
+        if claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+            raise HTTPException(status_code=401,
+                                detail="Google sign-in could not be verified. Please try again.")
+        try:
+            if int(claims.get("exp") or 0) < int(time.time()):
+                raise HTTPException(status_code=401,
+                                    detail="Google sign-in expired. Please try again.")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=401,
+                                detail="Google sign-in could not be verified. Please try again.")
+        return claims
+    try:
+        from google.auth.transport import requests as google_requests
+        from google.oauth2 import id_token as google_id_token
+        claims = google_id_token.verify_oauth2_token(
+            id_token, google_requests.Request(), client_id)
+    except Exception:
+        raise HTTPException(status_code=401,
+                            detail="Google sign-in could not be verified. Please try again.")
+    if claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+        raise HTTPException(status_code=401,
+                            detail="Google sign-in could not be verified. Please try again.")
+    return claims
+
+def _auth_provider(row) -> str:
+    """google / password / linked — derived, never exposes google_sub.
+
+    has_password=1 means the user chose a PhishGuard password
+    (email signup). Google-created accounts have has_password=0
+    and an unusable random hash. Both set -> "linked" (email
+    signup first, Google linked later with same verified email).
+    """
+    has_google = bool(_row_get(row, "google_sub"))
+    has_password = _row_get(row, "has_password", 1)
+    has_password = True if has_password is None else bool(has_password)
+    if has_google and has_password:
+        return "linked"
+    if has_google:
+        return "google"
+    return "password"
+
+# ---------- admin audit log (v4.4) ----------
+# Records WHO did WHAT to payments/users, never the admin key and
+# never password material. detail is a short human string only.
+def _audit(conn, request: Request, action: str, order_ref: str | None, detail: str):
+    conn.execute(
+        "INSERT INTO admin_audit_log (action, order_ref, detail, ip, created_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (action, order_ref, detail[:500], _client_ip(request),
+         datetime.now(timezone.utc).isoformat()),
+    )
+
+
+# ---------- email verification + password reset (v4.6) ----------
+# Optional, env-gated: active only when RESEND_API_KEY is set
+# (Render Environment, never GitHub/chat). When it is NOT set,
+# signup/login behave exactly as v4.5 and the four email endpoints
+# return an honest 503. When it IS set:
+# - new email/password signups start email_verified=0, get a
+#   verification link (24h, single-use) and NO session token;
+# - login is refused (403) until the email is verified;
+# - password reset links live 30 minutes, single-use, and kill
+#   every existing session for that user.
+# Existing users are grandfathered verified (db.py default 1) and
+# Google sign-in counts as verified, so nobody is locked out by
+# turning email on. Tokens: the raw token goes only in the email
+# link; the database stores its SHA-256 hash, so a database leak
+# does not hand out usable links.
+# RESEND_API_URL is a test-only override (stub server, same pattern
+# as TURNSTILE_VERIFY_URL / GOOGLE_TOKENINFO_URL).
+
+_VERIFY_TOKEN_TTL_HOURS = 24
+_RESET_TOKEN_TTL_MINUTES = 30
+
+
+def _email_configured() -> bool:
+    return bool((os.environ.get("RESEND_API_KEY") or "").strip())
+
+
+def _site_url() -> str:
+    return (os.environ.get("SITE_URL") or
+            "https://phishguard-checker.netlify.app").strip().rstrip("/")
+
+
+def _send_email(to_email: str, subject: str, html: str, text: str):
+    """Send one email via Resend. Raises on any failure."""
+    api_key = (os.environ.get("RESEND_API_KEY") or "").strip()
+    url = (os.environ.get("RESEND_API_URL") or
+           "https://api.resend.com/emails").strip()
+    sender = (os.environ.get("EMAIL_FROM") or
+              "PhishGuard <onboarding@resend.dev>").strip()
+    body = json.dumps({
+        "from": sender,
+        "to": to_email,
+        "subject": subject,
+        "html": html,
+        "text": text,
+    }).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={"Authorization": f"Bearer {api_key}",
+                 "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        if resp.status >= 400:
+            raise RuntimeError(f"email provider returned {resp.status}")
+        resp.read()
+
+
+def _create_auth_token(user_id: int, purpose: str, ttl: timedelta) -> str:
+    """Store only the token's SHA-256 hash; return the raw token
+    (which goes in the email link and nowhere else)."""
+    raw = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    conn = get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO auth_tokens (user_id, purpose, token_hash, expires_at, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (int(user_id), purpose,
+             hashlib.sha256(raw.encode()).hexdigest(),
+             (now + ttl).isoformat(), now.isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return raw
+
+
+def _send_verification_email(user_id: int, email: str):
+    raw = _create_auth_token(user_id, "verify_email",
+                             timedelta(hours=_VERIFY_TOKEN_TTL_HOURS))
+    link = f"{_site_url()}/verify-email.html?token={raw}"
+    _send_email(
+        email,
+        "Verify your PhishGuard email",
+        f"<p>Welcome to PhishGuard.</p>"
+        f"<p>Please verify your email address by opening this link "
+        f"(valid for {_VERIFY_TOKEN_TTL_HOURS} hours, one use only):</p>"
+        f'<p><a href="{link}">{link}</a></p>'
+        f"<p>If you did not create a PhishGuard account, ignore this email.</p>",
+        f"Welcome to PhishGuard.\n\n"
+        f"Verify your email address by opening this link "
+        f"(valid for {_VERIFY_TOKEN_TTL_HOURS} hours, one use only):\n{link}\n\n"
+        f"If you did not create a PhishGuard account, ignore this email.",
+    )
+
+
+def _send_reset_email(user_id: int, email: str):
+    raw = _create_auth_token(user_id, "reset_password",
+                             timedelta(minutes=_RESET_TOKEN_TTL_MINUTES))
+    link = f"{_site_url()}/reset-password.html?token={raw}"
+    _send_email(
+        email,
+        "Reset your PhishGuard password",
+        f"<p>Someone asked to reset the password for this PhishGuard account.</p>"
+        f"<p>Open this link to choose a new password "
+        f"(valid for {_RESET_TOKEN_TTL_MINUTES} minutes, one use only):</p>"
+        f'<p><a href="{link}">{link}</a></p>'
+        f"<p>If this was not you, ignore this email — your password stays unchanged.</p>",
+        f"Someone asked to reset the password for this PhishGuard account.\n\n"
+        f"Open this link to choose a new password "
+        f"(valid for {_RESET_TOKEN_TTL_MINUTES} minutes, one use only):\n{link}\n\n"
+        f"If this was not you, ignore this email — your password stays unchanged.",
+    )
+
+
+def _consume_auth_token(conn, raw_token: str, purpose: str):
+    """Validate + single-use-consume a token inside the caller's
+    transaction. Returns the token row, or None if the token is
+    missing/invalid/expired/already used. The conditional UPDATE
+    (used_at IS NULL) makes double-use lose the race."""
+    raw = (raw_token or "").strip()
+    if not raw:
+        return None
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    row = conn.execute(
+        "SELECT * FROM auth_tokens WHERE token_hash = ? AND purpose = ?",
+        (digest, purpose),
+    ).fetchone()
+    if row is None or _row_get(row, "used_at"):
+        return None
+    try:
+        expires = datetime.fromisoformat(str(row["expires_at"]))
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+    if expires < datetime.now(timezone.utc):
+        return None
+    cur = conn.execute(
+        "UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL",
+        (datetime.now(timezone.utc).isoformat(), int(row["id"])),
+    )
+    if getattr(cur, "rowcount", 1) == 0:
+        return None
+    return row
+
+
+def _require_email_configured():
+    if not _email_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Email is not configured yet. Ask the owner to set RESEND_API_KEY in Render environment variables.")
+
+
+# ---------- feature config flags (v4.6) ----------
+# Booleans/labels only — never a key, secret or URL with a password.
+def _config_flags() -> dict:
+    return {
+        "email_configured": _email_configured(),
+        "google_login_configured": bool((os.environ.get("GOOGLE_CLIENT_ID") or "").strip()),
+        "captcha_configured": bool((os.environ.get("TURNSTILE_SECRET_KEY") or "").strip()),
+        "admin_2fa_configured": bool((os.environ.get("ADMIN_TOTP_SECRET") or "").strip()),
+        "rate_limit_backend": _rate_limit_backend(),
+        "rls_mode": rls_mode(),
+    }
+
+
+# ---------- admin TOTP two-factor (v4.6) ----------
+# Standard RFC 6238 TOTP (SHA-1, 30-second step, 6 digits, +/-1
+# step for clock skew) using only the standard library — the same
+# codes Google Authenticator / Authy / 1Password generate. Active
+# only when ADMIN_TOTP_SECRET (base32, see generate_admin_totp.py)
+# is set in Render Environment; then every admin call needs BOTH
+# X-Admin-Key and a valid X-Admin-TOTP code.
+
+def _valid_totp(code: str, secret_b32: str) -> bool:
+    provided = (code or "").strip()
+    if len(provided) != 6 or not provided.isdigit():
+        return False
+    cleaned = re.sub(r"\s+", "", (secret_b32 or "")).upper()
+    cleaned += "=" * (-len(cleaned) % 8)
+    try:
+        key = base64.b32decode(cleaned)
+    except Exception:
+        return False
+    counter = int(time.time()) // 30
+    for offset in (-1, 0, 1):
+        digest = hmac.new(key, struct.pack(">Q", counter + offset),
+                          hashlib.sha1).digest()
+        start = digest[-1] & 0x0F
+        value = struct.unpack(">I", digest[start:start + 4])[0] & 0x7FFFFFFF
+        if secrets.compare_digest(f"{value % 1000000:06d}", provided):
+            return True
+    return False
+
+
+def _audit_admin_auth_failed(request: Request, reason: str):
+    """Best-effort audit of a failed admin attempt. Records the
+    reason only — never the provided key or code."""
+    try:
+        conn = get_connection()
+        try:
+            _audit(conn, request, "admin_auth_failed", None, reason)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
 
 
 def _usage_count(user_id: int) -> int:
@@ -256,6 +786,8 @@ def _user_public(row) -> dict:
         "token_balance": balance,
         "token_allowance": allowance,
         "tokens_used_this_month": allowance - balance,
+        "email_verified": bool(user.get("email_verified")
+                               if user.get("email_verified") is not None else 1),
         "signup_order": user["signup_order"],
         "is_early_bird": is_early,
         "early_bird": is_early,
@@ -323,7 +855,7 @@ def home():
     return {
         "message": "PhishGuard API is running",
         "status": "active",
-        "version": "4.2.0",
+        "version": "4.6.0",
         "verdict_tiers": {
             "safe_below": SAFE_THRESHOLD,
             "phishing_at_or_above": PHISHING_THRESHOLD,
@@ -345,12 +877,17 @@ def home():
         "endpoints": [
             "GET /health",
             "POST /auth/signup",
-            "POST /auth/login",
+            "POST /auth/login", "POST /auth/google",
+            "GET /auth/config",
+            "POST /auth/verify-email", "POST /auth/resend-verification",
+            "POST /auth/forgot-password", "POST /auth/reset-password",
             "GET /auth/me",
             "POST /auth/plan (downgrade to Free only; paid upgrade via payment order)",
             "GET /payments/config", "POST /payments/orders", "GET /payments/orders",
             "POST /payments/orders/{order_ref}/submit",
             "GET /admin/payments (X-Admin-Key)", "POST /admin/payments/{order_ref}/approve|reject",
+            "GET /admin/users (X-Admin-Key) — email/plan/tokens only, never passwords",
+            "GET /admin/audit-log (X-Admin-Key)",
             "POST /predict (Bearer token required) — {url, use_token?}; 1 successful scan = 1 token",
         ],
     }
@@ -368,30 +905,40 @@ def health():
         "database": DB_TYPE,
         "accounts_db": DB_LABEL,
         "registered_users": count_users(),
+        "version": "4.6.0",
+        **_config_flags(),
     }
 
 
 # ---------- auth endpoints ----------
 
 @app.post("/auth/signup")
-def signup(request: SignupRequest):
+def signup(http_request: Request, request: SignupRequest):
+    _rate_limit(http_request, "signup", "RATE_LIMIT_SIGNUP", 5, 3600)
+    _verify_turnstile(http_request, request.turnstile_token)
     email = request.email.strip().lower()
     # v4.1: everyone starts Free with 5 tokens (10 Early Bird). Paid plans activate only after an
     # approved manual payment — signup plan choice cannot grant Pro.
     plan = "free"
-    if len(request.password) < 6:
-        raise HTTPException(status_code=422, detail="Password must be at least 6 characters.")
+    # v4.4: minimum 8 for NEW signups. Existing accounts with
+    # shorter passwords can still log in (login has no length rule).
+    if len(request.password) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters.")
     if not EMAIL_RE.match(email):
         raise HTTPException(status_code=422, detail="Please enter a valid email address.")
     order = count_users() + 1
     is_early = 1 if order <= 100 else 0
     starting_tokens = token_allowance("free", bool(is_early))  # 5, Early Bird 10
+    # v4.6: with email configured, new accounts start unverified
+    # and get no session until they click the verification link.
+    # Without email configured, signup is exactly v4.5.
+    email_on = _email_configured()
     conn = get_connection()
     try:
         try:
             cur = conn.execute(
-                "INSERT INTO users (email, password_hash, plan, created_at, signup_order, is_early_bird, token_balance, token_month)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO users (email, password_hash, plan, created_at, signup_order, is_early_bird, token_balance, token_month, email_verified)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     email,
                     hash_password(request.password),
@@ -401,6 +948,7 @@ def signup(request: SignupRequest):
                     is_early,
                     starting_tokens,
                     current_month(),
+                    0 if email_on else 1,
                 ),
             )
             conn.commit()
@@ -410,6 +958,22 @@ def signup(request: SignupRequest):
         user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     finally:
         conn.close()
+    if email_on:
+        # Account is kept even if sending fails — the user can ask
+        # for a fresh link via /auth/resend-verification.
+        try:
+            _send_verification_email(int(user_id), email)
+            message = ("Account created. Please check your email and open the "
+                       "verification link before logging in.")
+        except Exception:
+            message = ("Account created, but the verification email could not be "
+                       "sent just now. Please use resend verification to get a new link.")
+        return {
+            "status": "ok",
+            "verification_required": True,
+            "message": message,
+            "user": _user_public(user),
+        }
     token = _create_session(user_id)
     return {
         "status": "ok",
@@ -420,7 +984,10 @@ def signup(request: SignupRequest):
 
 
 @app.post("/auth/login")
-def login(request: LoginRequest):
+def login(http_request: Request, request: LoginRequest):
+    _rate_limit(http_request, "login", "RATE_LIMIT_LOGIN", 10, 300,
+                extra=request.email.strip().lower())
+    _verify_turnstile(http_request, request.turnstile_token)
     email = request.email.strip().lower()
     conn = get_connection()
     try:
@@ -429,6 +996,11 @@ def login(request: LoginRequest):
         conn.close()
     if user is None or not verify_password(request.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Wrong email or password.")
+    if _email_configured() and not _row_get(user, "email_verified", 1):
+        raise HTTPException(
+            status_code=403,
+            detail="Please verify your email before logging in. Check your inbox "
+                   "for the verification link, or resend the verification email.")
     token = _create_session(int(user["id"]))
     return {
         "status": "ok",
@@ -436,6 +1008,213 @@ def login(request: LoginRequest):
         "token_expires_in_days": TOKEN_TTL_DAYS,
         "user": _user_public(user),
     }
+
+
+@app.post("/auth/google")
+def google_login(http_request: Request, request: GoogleLoginRequest):
+    """Continue with Google: verify ID token, find/link/create user.
+
+    Linking rule: an existing email/password account is linked to
+    Google only when Google reports the SAME email as verified —
+    nobody can take over an account with an unverified address.
+    New Google users start Free with Early Bird tokens like email
+    signups. Turnstile is not required here: Google's own sign-in
+    checks replace it (documented in SECURITY.md).
+    """
+    _rate_limit(http_request, "google-login", "RATE_LIMIT_GOOGLE", 20, 300)
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    if not client_id:
+        raise HTTPException(
+            status_code=503,
+            detail="Google login is not configured yet. Use email and password, or ask the owner to set GOOGLE_CLIENT_ID.")
+    claims = _verify_google_id_token(request.id_token.strip(), client_id)
+    email = str(claims.get("email") or "").strip().lower()
+    sub = str(claims.get("sub") or "").strip()
+    if not email or not sub or not EMAIL_RE.match(email):
+        raise HTTPException(status_code=401,
+                            detail="Google sign-in did not include a usable email. Please try again.")
+    verified = claims.get("email_verified")
+    if verified is not True and str(verified).lower() != "true":
+        raise HTTPException(status_code=403,
+                            detail="Your Google email is not verified. Verify it with Google first, or sign up with email and password.")
+    conn = get_connection()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE google_sub = ?", (sub,)).fetchone()
+        created = False
+        linked = False
+        if user is None:
+            existing = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+            if existing is not None:
+                if _row_get(existing, "google_sub"):
+                    raise HTTPException(status_code=409,
+                                        detail="This email is already linked to a different Google account. Log in with email and password instead.")
+                # Google reports this email verified, so linking
+                # also verifies the PhishGuard account.
+                conn.execute("UPDATE users SET google_sub = ?, email_verified = 1 WHERE id = ?",
+                             (sub, int(existing["id"])))
+                conn.commit()
+                linked = True
+                user = conn.execute("SELECT * FROM users WHERE id = ?",
+                                    (int(existing["id"]),)).fetchone()
+            else:
+                order = count_users() + 1
+                is_early = 1 if order <= 100 else 0
+                starting_tokens = token_allowance("free", bool(is_early))
+                # Unusable random password: schema stays NOT NULL and
+                # the Google user has no known PhishGuard password.
+                unusable = secrets.token_urlsafe(48)
+                try:
+                    cur = conn.execute(
+                        "INSERT INTO users (email, password_hash, plan, created_at, signup_order, is_early_bird, token_balance, token_month, google_sub, has_password, email_verified)"
+                        " VALUES (?, ?, 'free', ?, ?, ?, ?, ?, ?, 0, 1)",
+                        (email, hash_password(unusable),
+                         datetime.now(timezone.utc).isoformat(), order, is_early,
+                         starting_tokens, current_month(), sub),
+                    )
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise HTTPException(status_code=409,
+                                        detail="That email is already registered. Log in instead.")
+                created = True
+                user = conn.execute("SELECT * FROM users WHERE id = ?",
+                                    (cur.lastrowid,)).fetchone()
+        if not _row_get(user, "email_verified", 1):
+            conn.execute("UPDATE users SET email_verified = 1 WHERE id = ?",
+                         (int(user["id"]),))
+            conn.commit()
+            user = conn.execute("SELECT * FROM users WHERE id = ?",
+                                (int(user["id"]),)).fetchone()
+        if created or linked:
+            try:
+                _audit(conn, http_request,
+                       "google_account_created" if created else "google_account_linked",
+                       None, f"Google sign-in for user_id {user['id']}")
+                conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+        user_id = int(user["id"])
+        public = _user_public(user)
+    finally:
+        conn.close()
+    token = _create_session(user_id)
+    return {
+        "status": "ok",
+        "token": token,
+        "token_expires_in_days": TOKEN_TTL_DAYS,
+        "user": public,
+    }
+
+
+@app.get("/auth/config")
+def auth_config():
+    """Which optional features are on (booleans/labels only)."""
+    return {"status": "ok", **_config_flags()}
+
+
+@app.post("/auth/verify-email")
+def verify_email(request: VerifyEmailRequest):
+    _require_email_configured()
+    conn = get_connection()
+    try:
+        row = _consume_auth_token(conn, request.token, "verify_email")
+        if row is None:
+            conn.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail="This verification link is invalid, expired or already used. "
+                       "Please resend the verification email.")
+        conn.execute("UPDATE users SET email_verified = 1 WHERE id = ?",
+                     (int(row["user_id"]),))
+        conn.commit()
+        user = conn.execute("SELECT * FROM users WHERE id = ?",
+                            (int(row["user_id"]),)).fetchone()
+    finally:
+        conn.close()
+    return {"status": "ok",
+            "message": "Email verified. You can now log in.",
+            "user": _user_public(user) if user is not None else None}
+
+
+@app.post("/auth/resend-verification")
+def resend_verification(http_request: Request, request: ResendVerificationRequest):
+    _require_email_configured()
+    email = request.email.strip().lower()
+    _rate_limit(http_request, "resend-verification",
+                "RATE_LIMIT_RESEND_VERIFICATION", 3, 3600, extra=email)
+    _verify_turnstile(http_request, request.turnstile_token)
+    # Enumeration-safe: the same response whether or not the
+    # account exists / is already verified.
+    conn = get_connection()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    finally:
+        conn.close()
+    if user is not None and not _row_get(user, "email_verified", 1):
+        try:
+            _send_verification_email(int(user["id"]), email)
+        except Exception:
+            pass  # same response either way; user can retry later
+    return {"status": "ok",
+            "message": "If an unverified account exists for that email, "
+                       "a verification email has been sent."}
+
+
+@app.post("/auth/forgot-password")
+def forgot_password(http_request: Request, request: ForgotPasswordRequest):
+    _require_email_configured()
+    email = request.email.strip().lower()
+    _rate_limit(http_request, "forgot-password",
+                "RATE_LIMIT_FORGOT_PASSWORD", 3, 3600, extra=email)
+    _verify_turnstile(http_request, request.turnstile_token)
+    # Enumeration-safe: the same response whether or not the
+    # account exists.
+    conn = get_connection()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    finally:
+        conn.close()
+    if user is not None:
+        try:
+            _send_reset_email(int(user["id"]), email)
+        except Exception:
+            pass  # same response either way; user can retry later
+    return {"status": "ok",
+            "message": "If an account exists for that email, "
+                       "a password reset email has been sent."}
+
+
+@app.post("/auth/reset-password")
+def reset_password(request: ResetPasswordRequest):
+    _require_email_configured()
+    if len(request.new_password) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters.")
+    conn = get_connection()
+    try:
+        row = _consume_auth_token(conn, request.token, "reset_password")
+        if row is None:
+            conn.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail="This password reset link is invalid, expired or already used. "
+                       "Please request a new one.")
+        user_id = int(row["user_id"])
+        conn.execute(
+            "UPDATE users SET password_hash = ?, has_password = 1, email_verified = 1"
+            " WHERE id = ?",
+            (hash_password(request.new_password), user_id),
+        )
+        # A reset must kick out every existing session: whoever
+        # held an old token no longer gets in.
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"status": "ok",
+            "message": "Password changed. Please log in with your new password."}
 
 
 @app.get("/auth/me")
@@ -452,7 +1231,8 @@ def change_plan(request: Request, body: PlanRequest):
         raise HTTPException(status_code=422, detail=f"Unknown plan '{plan}'. Choose free, pro or premium.")
     if plan != "free":
         raise HTTPException(status_code=402, detail=f"{plan.title()} costs Rs {PLAN_PRICES_PKR[plan]}/month. Create a payment order on the Pricing page and pay via NayaPay/JazzCash/Easypaisa/Raast; the plan activates after admin approval. Free self-upgrade is disabled in v4.1.")
-    conn = get_connection()
+    # User-scoped: restricted RLS connection when configured (v4.6).
+    conn = get_app_connection(int(user["id"]))
     try:
         free_tokens = token_allowance("free", bool(user["is_early_bird"]))
         conn.execute(
@@ -474,6 +1254,9 @@ def change_plan(request: Request, body: PlanRequest):
 
 @app.post("/predict")
 def predict_url(request: Request, body: URLRequest):
+    _rate_limit(request, "predict", "RATE_LIMIT_PREDICT", 60, 60)
+    if len(str(body.url)) > 2048:
+        raise HTTPException(status_code=422, detail="URL is too long (maximum 2048 characters).")
     user = _get_user_from_token(request)  # normalized: refill/expiry applied
     is_early = bool(user["is_early_bird"])
     eff_plan = effective_plan(user["plan"], user.get("plan_expires_at"))
@@ -515,7 +1298,8 @@ def predict_url(request: Request, body: URLRequest):
     # Consume exactly 1 token only after a successful prediction,
     # regardless of use_token (API compatibility). Atomic guard so
     # two simultaneous scans cannot spend the same last token.
-    conn = get_connection()
+    # User-scoped: restricted RLS connection when configured (v4.6).
+    conn = get_app_connection(int(user["id"]))
     try:
         cur = conn.execute(
             "UPDATE users SET token_balance = token_balance - 1 WHERE id = ? AND token_balance >= 1",
@@ -615,12 +1399,26 @@ def _expire_old_orders(conn):
 
 
 def _require_admin(request: Request):
+    _rate_limit(request, "admin", "RATE_LIMIT_ADMIN", 30, 300)
     expected = (os.environ.get("ADMIN_API_KEY") or "").strip()
     if not expected:
-        raise HTTPException(status_code=503, detail="Admin payments are disabled: set ADMIN_API_KEY in Render environment variables first.")
+        raise HTTPException(status_code=503, detail="Admin endpoints are disabled: set ADMIN_API_KEY in Render environment variables first.")
     provided = request.headers.get("X-Admin-Key", "")
     if not provided or not secrets.compare_digest(provided, expected):
+        _audit_admin_auth_failed(request, "bad_admin_key")
         raise HTTPException(status_code=401, detail="Invalid admin key.")
+    # v4.6: when ADMIN_TOTP_SECRET is set, the key alone is not
+    # enough — a current authenticator code is also required.
+    totp_secret = (os.environ.get("ADMIN_TOTP_SECRET") or "").strip()
+    if totp_secret:
+        code = request.headers.get("X-Admin-TOTP", "")
+        if not code.strip():
+            _audit_admin_auth_failed(request, "missing_admin_totp")
+            raise HTTPException(status_code=401,
+                                detail="Admin two-factor code required. Send the current code from your authenticator app as X-Admin-TOTP.")
+        if not _valid_totp(code, totp_secret):
+            _audit_admin_auth_failed(request, "bad_admin_totp")
+            raise HTTPException(status_code=401, detail="Invalid admin two-factor code.")
 
 
 @app.get("/payments/config")
@@ -636,6 +1434,7 @@ def payments_config():
         },
         "methods": accounts,
         "any_configured": any(v["configured"] for v in accounts.values()),
+        **_config_flags(),
         "note": "Manual Pakistani payment: send exact amount, submit TRX ID, admin verifies in the wallet/bank app and approves. International payment is not integrated yet.",
     }
 
@@ -661,9 +1460,32 @@ def create_order(request: Request, body: OrderRequest):
     token_amount = token_allowance(plan, bool(user["is_early_bird"]))
     now = datetime.now(timezone.utc)
     ref = "PG-" + secrets.token_hex(4).upper()
-    conn = get_connection()
+    # User-scoped: restricted RLS connection when configured (v4.6).
+    # Under RLS, _expire_old_orders only touches this user's orders.
+    conn = get_app_connection(int(user["id"]))
     try:
         _expire_old_orders(conn)
+        # Duplicate-request guard (v4.4): double-click / retry of the
+        # same plan+method while an order is still pending returns
+        # the EXISTING pending order instead of creating a second
+        # one the customer might pay against twice.
+        existing = conn.execute(
+            "SELECT * FROM payments WHERE user_id = ? AND plan = ? AND method = ?"
+            " AND status = 'pending' ORDER BY id DESC LIMIT 1",
+            (int(user["id"]), plan, method),
+        ).fetchone()
+        if existing is not None:
+            conn.commit()
+            account = _payment_accounts()[method]
+            return {"status": "ok", "order": _order_public(existing), "pay_to": account,
+                    "duplicate": True,
+                    "instructions": (
+                        f"You already have a pending order {existing['order_ref']} for this plan. "
+                        f"Send exactly Rs {amount} via {method} to the configured account, "
+                        "then submit your TRX ID on that order. Do not pay twice."
+                        if account["configured"] else
+                        "Payment details are not configured yet by the owner. Do not send money to any number shown elsewhere; contact support."
+                    )}
         conn.execute(
             "INSERT INTO payments (order_ref, user_id, order_type, plan, token_amount,"
             " amount_pkr, method, status, created_at, expires_at)"
@@ -689,7 +1511,7 @@ def create_order(request: Request, body: OrderRequest):
 @app.get("/payments/orders")
 def my_orders(request: Request):
     user = _get_user_from_token(request)
-    conn = get_connection()
+    conn = get_app_connection(int(user["id"]))
     try:
         _expire_old_orders(conn)
         conn.commit()
@@ -708,7 +1530,10 @@ def submit_order(order_ref: str, request: Request, body: SubmitPaymentRequest):
     trx = body.trx_id.strip()
     if len(trx) < 4:
         raise HTTPException(status_code=422, detail="Enter the transaction ID (TRX ID) from your wallet/bank app.")
-    conn = get_connection()
+    # User-scoped (v4.6): under RLS another user's order is simply
+    # invisible (404), and a duplicate TRX from another user is
+    # still blocked by the UNIQUE constraint -> 409 below.
+    conn = get_app_connection(int(user["id"]))
     try:
         _expire_old_orders(conn)
         row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
@@ -759,6 +1584,61 @@ def admin_list_payments(request: Request, status: str = "submitted"):
     return {"status": "ok", "orders": orders}
 
 
+@app.get("/admin/users")
+def admin_list_users(request: Request, limit: int = 500):
+    """Owner-only user list: email, plan, tokens — NEVER passwords.
+
+    Passwords are stored only as PBKDF2 hashes and are not selected
+    here at all: the SELECT below lists explicit columns and
+    password_hash is deliberately not one of them, so no password
+    material can appear in the response, even to the admin.
+    """
+    _require_admin(request)
+    limit = max(1, min(int(limit or 500), 500))
+    _audit_conn = get_connection()
+    try:
+        _audit(_audit_conn, request, "admin_users_list", None,
+               f"Listed registered users (limit {limit})")
+        _audit_conn.commit()
+    finally:
+        _audit_conn.close()
+    conn = get_connection()
+    try:
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS total FROM users"
+        ).fetchone()
+        total = int(_row_get(total_row, "total") or 0)
+        rows = conn.execute(
+            "SELECT id, email, plan, created_at, signup_order,"
+            " is_early_bird, token_balance, token_month, plan_expires_at, google_sub, has_password, email_verified"
+            " FROM users ORDER BY signup_order ASC, id ASC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
+    users = []
+    for r in rows:
+        public = _user_public(r)  # normalizes expiry/refill, no password fields
+        users.append({
+            "id": public["id"],
+            "email": public["email"],
+            "plan": public["plan"],
+            "stored_plan": public["stored_plan"],
+            "token_balance": public["token_balance"],
+            "token_allowance": public["token_allowance"],
+            "is_early_bird": public["is_early_bird"],
+            "signup_order": public["signup_order"],
+            "created_at": _row_get(r, "created_at"),
+            "plan_expires_at": public["plan_expires_at"],
+            # Derived only: "google" if a Google account is linked,
+            # else "password". The google_sub value itself and all
+            # password material are never returned.
+            "auth_provider": _auth_provider(r),
+            "email_verified": public["email_verified"],
+        })
+    return {"status": "ok", "total": total, "count": len(users), "users": users}
+
+
 @app.post("/admin/payments/{order_ref}/approve")
 def admin_approve(order_ref: str, request: Request):
     _require_admin(request)
@@ -794,6 +1674,8 @@ def admin_approve(order_ref: str, request: Request):
             )
         conn.execute("UPDATE payments SET status = 'approved', approved_at = ? WHERE order_ref = ?",
                      (now.isoformat(), order_ref))
+        _audit(conn, request, "payment_approved", order_ref,
+               f"Approved {row['plan']} Rs {row['amount_pkr']} for user_id {row['user_id']}")
         conn.commit()
         row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
         updated = conn.execute("SELECT * FROM users WHERE id = ?", (int(row["user_id"]),)).fetchone()
@@ -814,8 +1696,34 @@ def admin_reject(order_ref: str, request: Request, body: RejectRequest):
             raise HTTPException(status_code=409, detail=f"Order is {row['status']}, it cannot be rejected.")
         conn.execute("UPDATE payments SET status = 'rejected', reject_reason = ? WHERE order_ref = ?",
                      (body.reason.strip() or "Payment could not be verified.", order_ref))
+        _audit(conn, request, "payment_rejected", order_ref,
+               f"Rejected {row['plan']} Rs {row['amount_pkr']} for user_id {row['user_id']}")
         conn.commit()
         row = conn.execute("SELECT * FROM payments WHERE order_ref = ?", (order_ref,)).fetchone()
     finally:
         conn.close()
     return {"status": "ok", "order": _order_public(row)}
+
+
+@app.get("/admin/audit-log")
+def admin_audit_log(request: Request, limit: int = 100):
+    """Recent admin actions (approvals, rejections, users-list views).
+
+    Never contains the admin key or password material.
+    """
+    _require_admin(request)
+    limit = max(1, min(int(limit or 100), 500))
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, action, order_ref, detail, ip, created_at"
+            " FROM admin_audit_log ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
+    entries = [{
+        "id": r["id"], "action": r["action"], "order_ref": r["order_ref"],
+        "detail": r["detail"], "ip": r["ip"], "created_at": r["created_at"],
+    } for r in rows]
+    return {"status": "ok", "count": len(entries), "entries": entries}

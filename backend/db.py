@@ -1,4 +1,4 @@
-"""PhishGuard backend v4.2 — database layer.
+"""PhishGuard backend v4.6 — database layer.
 
 v3.2 = v3.1 (same tables, same auth, same /predict + use_token
 logic, same model) + a Postgres option for free live hosting.
@@ -52,6 +52,20 @@ Postgres notes
 - Postgres needs the psycopg driver: see requirements.txt
   (psycopg[binary]). It is only imported when DATABASE_URL
   is a Postgres URL, so local SQLite runs do not need it.
+
+v4.6 additions
+--------------
+- users.email_verified (INTEGER, default 1): existing accounts are
+  grandfathered as verified; only NEW email/password signups made
+  while email sending is configured start unverified (0).
+- auth_tokens: single-use email-verification / password-reset
+  tokens. Only the SHA-256 hash of each token is stored.
+- DATABASE_URL_APP (optional): a RESTRICTED Postgres role used for
+  user-scoped operations, with Row Level Security policies keyed on
+  the app.user_id session setting (see rls_setup.sql). When it is
+  not set, everything uses the service DATABASE_URL and row scoping
+  is enforced in app code only ("app-level" mode). Auth, sessions,
+  admin and migrations always use the service connection.
 """
 
 import os
@@ -61,11 +75,19 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "users.db"  # SQLite file (local fallback only)
 
-DATABASE_URL = (os.environ.get("DATABASE_URL") or "").strip()
-# Render / Neon / Supabase sometimes give postgres:// — psycopg
-# wants postgresql://, so normalise it.
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+def _normalise_pg_url(url):
+    url = (url or "").strip()
+    # Render / Neon / Supabase sometimes give postgres:// — psycopg
+    # wants postgresql://, so normalise it.
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
+
+
+DATABASE_URL = _normalise_pg_url(os.environ.get("DATABASE_URL"))
+# Optional restricted-role URL for user-scoped queries under RLS
+# (v4.6). Never print/log it: it contains a password.
+DATABASE_URL_APP = _normalise_pg_url(os.environ.get("DATABASE_URL_APP"))
 
 DB_TYPE = "postgres" if DATABASE_URL.startswith("postgresql://") else "sqlite"
 # Human-safe label for /health — never the URL itself.
@@ -82,7 +104,10 @@ CREATE TABLE IF NOT EXISTS users (
     is_early_bird INTEGER NOT NULL DEFAULT 0,
     token_balance INTEGER NOT NULL DEFAULT 5,
     token_month TEXT,
-    plan_expires_at TEXT
+    plan_expires_at TEXT,
+    google_sub TEXT UNIQUE,
+    has_password INTEGER NOT NULL DEFAULT 1,
+    email_verified INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
@@ -114,6 +139,23 @@ CREATE TABLE IF NOT EXISTS payments (
     submitted_at TEXT,
     approved_at TEXT,
     expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    order_ref TEXT,
+    detail TEXT,
+    ip TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    purpose TEXT NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -131,7 +173,10 @@ CREATE TABLE IF NOT EXISTS users (
     is_early_bird INTEGER NOT NULL DEFAULT 0,
     token_balance INTEGER NOT NULL DEFAULT 5,
     token_month TEXT,
-    plan_expires_at TEXT
+    plan_expires_at TEXT,
+    google_sub TEXT UNIQUE,
+    has_password INTEGER NOT NULL DEFAULT 1,
+    email_verified INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
@@ -163,6 +208,23 @@ CREATE TABLE IF NOT EXISTS payments (
     submitted_at TEXT,
     approved_at TEXT,
     expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id SERIAL PRIMARY KEY,
+    action TEXT NOT NULL,
+    order_ref TEXT,
+    detail TEXT,
+    ip TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    purpose TEXT NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -236,23 +298,66 @@ class _PgConnection:
         self._conn.close()
 
 
-def _postgres_connection():
+def _postgres_connection(url=None):
     import psycopg
     from psycopg.rows import dict_row
 
     return _PgConnection(
-        psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        psycopg.connect(url or DATABASE_URL, row_factory=dict_row)
     )
 
 
 def get_connection():
-    """Return a connection with the sqlite3-style API used by app.py."""
+    """Service connection (DATABASE_URL / local SQLite).
+
+    Used for auth, sessions, admin, migrations and anything that is
+    not scoped to one signed-in user. The service role must be able
+    to bypass RLS (see rls_setup.sql) or admin/auth queries would
+    see no rows once RLS is enabled.
+    """
     if DB_TYPE == "postgres":
         return _postgres_connection()
     return _sqlite_connection()
 
 
+def rls_mode():
+    """'database' when the restricted app role is configured, else
+    'app-level' (row scoping enforced only by app.py WHERE clauses).
+    Reported in /health and config endpoints; never the URL itself.
+    """
+    return "database" if DATABASE_URL_APP.startswith("postgresql://") else "app-level"
+
+
+def get_app_connection(user_id):
+    """Connection for operations scoped to one signed-in user.
+
+    When DATABASE_URL_APP is set, this is a FRESH connection as the
+    restricted phishguard_app role with the app.user_id session
+    setting set to this user, so Postgres RLS policies only expose
+    that user's rows even if app code forgets a WHERE clause. The
+    setting is committed immediately so a later rollback of the
+    caller's transaction cannot silently clear it.
+    When DATABASE_URL_APP is not set, this is the normal service
+    connection and scoping is app-level only.
+    """
+    if DATABASE_URL_APP.startswith("postgresql://"):
+        conn = _postgres_connection(DATABASE_URL_APP)
+        try:
+            conn.execute(
+                "SELECT set_config('app.user_id', ?, false)",
+                (str(int(user_id)),),
+            ).fetchone()
+            conn.commit()
+        except Exception:
+            conn.close()
+            raise
+        return conn
+    return get_connection()
+
+
 def init_db():
+    # Migrations always run on the SERVICE connection: the
+    # restricted app role has no DDL rights (by design).
     conn = get_connection()
     try:
         if DB_TYPE == "postgres":
@@ -265,6 +370,20 @@ def init_db():
             "ALTER TABLE users ADD COLUMN token_balance INTEGER NOT NULL DEFAULT 5",
             "ALTER TABLE users ADD COLUMN token_month TEXT",
             "ALTER TABLE users ADD COLUMN plan_expires_at TEXT",
+            # v4.5 Continue with Google: stable Google user id.
+            # UNIQUE so one Google account maps to one PhishGuard
+            # account; NULL for email/password-only users (both
+            # SQLite and Postgres allow many NULLs in a UNIQUE
+            # column). Migration-safe on the existing Neon DB.
+            "ALTER TABLE users ADD COLUMN google_sub TEXT UNIQUE",
+            # 1 = user chose a password (all pre-v4.5 accounts),
+            # 0 = Google-created account, no known password.
+            "ALTER TABLE users ADD COLUMN has_password INTEGER NOT NULL DEFAULT 1",
+            # v4.6 email verification. DEFAULT 1 grandfathers every
+            # existing account as verified — nobody already using
+            # PhishGuard gets locked out. Only new signups made
+            # while email sending is configured start at 0.
+            "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1",
         ):
             try:
                 conn.execute(stmt)

@@ -1,4 +1,237 @@
-# PhishGuard Backend v4.2 — Complete Setup
+# PhishGuard Backend v4.6 — Complete Setup
+
+## v4.6/v7.5 ALL remaining security — SAFE ACTIVATION SEQUENCE
+
+Deploy the CODE first with every new env var UNSET: the site keeps
+working exactly as before (email off, admin key-only, in-memory rate
+limit, app-level RLS). Then switch on ONE item at a time, verify,
+then next. Rollback for each step = remove that env var in Render
+(and redeploy); no step can lock existing users out.
+
+1. **Deploy code** Backend v4.6 + Website v7.5 (steps below).
+   Verify `/` version 4.6.0, `/auth/config` flags all false/memory/
+   app-level, email login + scan work.
+2. **Google Client ID** (free): Google Cloud Console -> project ->
+   OAuth consent External (app PhishGuard, support email, home/
+   privacy/terms URLs, authorized domain netlify.app) -> Credentials
+   -> OAuth client ID -> Web -> Authorized JavaScript origins
+   `https://phishguard-checker.netlify.app` + `http://127.0.0.1:8002`,
+   no redirect URI. Same public ID into website config.js
+   GOOGLE_CLIENT_ID and Render GOOGLE_CLIENT_ID. Verify
+   google_login_configured true + Continue with Google login.
+3. **Turnstile CAPTCHA** (free): Cloudflare -> Turnstile -> Add site
+   hostname phishguard-checker.netlify.app. Site key into config.js
+   TURNSTILE_SITE_KEY, drop website FIRST, then secret into Render
+   TURNSTILE_SECRET_KEY last. Verify captcha_configured true.
+4. **Email verification + password reset** (Resend free): resend.com
+   -> sign up -> API Keys -> create key. Render env RESEND_API_KEY
+   (secret, Render only), EMAIL_FROM `PhishGuard <onboarding@resend.dev>`
+   (test sender: can only email your own Resend account address until
+   you verify your own domain in Resend — do that before public
+   launch), SITE_URL https://phishguard-checker.netlify.app.
+   Existing users are grandfathered verified; Google users verified
+   automatically; NEW email signups must click the verify link
+   (24h, single-use) before login. Forgot-password reset link 30min,
+   single-use, kills all sessions. Verify email_configured true,
+   test signup->verify->login and forgot->reset with your own email.
+5. **Admin 2FA TOTP**: run `python generate_admin_totp.py` on your
+   own computer, scan/enter the secret in an authenticator app
+   (Google Authenticator/Authy), put the SAME secret in Render env
+   ADMIN_TOTP_SECRET only — never GitHub/chat. Admin panel then
+   needs admin key + fresh 6-digit code. Verify admin_2fa_configured
+   true, wrong code 401, correct code loads users. Keep the secret
+   backed up safely; losing it = remove env var to recover.
+6. **True Postgres RLS**: Neon SQL editor -> run rls_setup.sql after
+   replacing CHANGE_ME_IN_NEON_ONLY with a strong password you invent
+   (only in Neon + Render, never GitHub/chat). Check service role
+   rolbypassrls (script header explains). Then Render env
+   DATABASE_URL_APP = postgresql://phishguard_app:YOURPASSWORD@HOST/DB?sslmode=require
+   (same host/db as DATABASE_URL). Verify rls_mode database, login,
+   scan, orders, admin users all work. Rollback: delete
+   DATABASE_URL_APP env var (instant, back to app-level scoping).
+7. **Redis rate limiting** (optional, Upstash free): upstash.com ->
+   create Redis database -> copy REST URL + REST TOKEN into Render
+   env UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN. Verify
+   rate_limit_backend redis. If Redis is unreachable the backend
+   falls back to in-memory limiting, never unlimited. Lowest
+   priority: only matters past one server instance.
+
+Secrets rule (unchanged): RESEND_API_KEY, ADMIN_TOTP_SECRET,
+DATABASE_URL_APP password, UPSTASH token, TURNSTILE_SECRET_KEY,
+ADMIN_API_KEY, DATABASE_URL live ONLY in Render Environment.
+
+
+## v4.5 Continue with Google (2026-12-13) — READ FIRST
+
+- **POST /auth/google**: browser sends Google ID token, backend
+  verifies it server-side with google-auth (signature, audience
+  == `GOOGLE_CLIENT_ID` env, issuer, expiry), requires verified
+  email, then issues the normal 7-day PhishGuard session.
+  Rate-limited like login. Unset `GOOGLE_CLIENT_ID` -> honest
+  503, email login unaffected. No client secret exists/stored.
+- Account rules: lookup by Google account ID (`google_sub`,
+  unique, never exposed) -> same verified email links to the
+  existing password account -> otherwise new Free account,
+  Early Bird tokens 10/5, unusable random password hash
+  (`has_password=0`), no known PhishGuard password. Name and
+  profile picture are NOT stored; only email + google_sub.
+- Admin Users now shows Login type: google / password / linked.
+- Turnstile CAPTCHA stays on email signup/login; Google flow
+  uses Google's own sign-in checks instead.
+- Includes ALL v4.4 security hardening below.
+
+## Continue with Google setup (free, ~10 minutes, one step at a time)
+
+1. Open Google Cloud Console (console.cloud.google.com), create
+   or select a project, e.g. `phishguard`.
+2. Go to **Google Auth Platform** (older consoles: APIs &
+   Services -> OAuth consent screen). Choose **External**.
+   App name: `PhishGuard`. User support email: your support
+   email. App home page: `https://phishguard-checker.netlify.app`.
+   Privacy policy: `https://phishguard-checker.netlify.app/privacy.html`.
+   Terms: `https://phishguard-checker.netlify.app/terms.html`.
+   Authorized domain: `netlify.app`. Developer contact: your email.
+   Scopes: keep defaults (openid, email, profile) — PhishGuard
+   only uses email + Google account ID; name/picture are NOT stored.
+3. **Clients** (older: Credentials) -> Create client / Create
+   credentials -> **OAuth client ID** -> Application type:
+   **Web application**, name `PhishGuard Web`.
+4. **Authorized JavaScript origins** — add exactly:
+   - `https://phishguard-checker.netlify.app`
+   - `http://127.0.0.1:8002` (local website testing only)
+   **No redirect URI is needed** for this Google Identity
+   Services ID-token flow (the button calls back in JavaScript).
+   Leave Authorized redirect URIs empty.
+5. Copy the **Client ID** (ends in `.apps.googleusercontent.com`).
+   It is public, not a secret. There is no client secret in this
+   flow — if Google shows one, you do not need it; never put it
+   in GitHub/chat/website.
+6. Put the SAME Client ID in two places:
+   - Website `config.js`: `GOOGLE_CLIENT_ID = '...apps.googleusercontent.com'`
+   - Render Environment: Add Environment Variable, Key
+     `GOOGLE_CLIENT_ID`, Value = same Client ID.
+7. Publish the consent screen (Audience -> Publish app) so any
+   Google user can sign in. While it is in Testing, only listed
+   test users can sign in — add your own Gmail as a test user
+   first, test, then publish. If Google asks for verification,
+   it is normally not required for basic openid/email/profile
+   scopes; if a warning screen appears, follow Google's steps
+   and do not claim scopes you do not use.
+8. Test: open the live login page, click **Continue with
+   Google**, pick your account. You should land on Account with
+   your plan/tokens. A brand-new Google user starts Free (10
+   tokens if Early Bird). If you already had an email/password
+   account with the same verified email, Google links to that
+   same account and your plan/tokens stay.
+
+Safe order: deploy Backend v4.5 + Website v7.4 first (Google
+button hidden / 503 honest until configured), then add Client ID
+to config.js + Render, redeploy website, test Google login.
+Email/password login keeps working the whole time.
+
+Deploy v4.5: same copy-paste-push as v4.4 below (folder
+`phishguard-backend-v4.5`, Summary `Backend v4.5 Google login +
+security hardening`), Render Environment add `GOOGLE_CLIENT_ID`
+(public client ID) plus existing vars, Manual Deploy, check `/`
+version **4.5.0**, `/health` healthy/postgres, `/docs` 404,
+`/payments/config` -> `google_login_configured: true`.
+
+
+## v4.4 Security hardening (2026-12-13) — READ FIRST
+
+Fixes the teacher's 19-point security checklist (see SECURITY.md
+for the full mapping). Includes everything from v4.3 (Admin
+Users) plus:
+
+- **Rate limiting**: login 10/5min per IP+email, signup 5/hour/IP,
+  predict 60/min/IP, admin 30/5min/IP -> 429 + Retry-After.
+  In-memory per instance (fine for single Render instance).
+- **Cloudflare Turnstile CAPTCHA** on signup/login, fail-closed
+  when `TURNSTILE_SECRET_KEY` is set. YOU must create free keys:
+  Cloudflare dashboard -> Turnstile -> Add site, hostname
+  `phishguard-checker.netlify.app`. Put the **secret key** in
+  Render Environment as `TURNSTILE_SECRET_KEY` (never GitHub/chat)
+  and the **site key** in Website v7.3 `config.js`
+  (`TURNSTILE_SITE_KEY`). Enforcement starts the moment the
+  secret exists in Render, even if the website has no site key
+  yet — follow the CAPTCHA SAFE ORDER box below. Check
+  `GET /payments/config` -> `captcha_configured`.
+
+> **CAPTCHA SAFE ORDER — read before setting any key.**
+> The backend enforces CAPTCHA as soon as `TURNSTILE_SECRET_KEY`
+> exists in Render. Any client that sends no CAPTCHA token then
+> gets HTTP 400 on login/signup. That includes the old website,
+> **Extension v3.2 and App v2** (neither can send a Turnstile
+> token yet; already-logged-in sessions keep working until their
+> 7-day token expires, then those clients cannot log in again).
+> So: (1) deploy Backend v4.4 and Website v7.3 first **without**
+> the secret, (2) put the site key in `config.js` and redeploy
+> the website, confirm the CAPTCHA box shows and login works,
+> (3) only then add `TURNSTILE_SECRET_KEY` in Render and test
+> website login + signup again. If you still use the extension
+> or app login, leave the secret unset for now — every other
+> v4.4/v7.3 fix still goes live, CAPTCHA just stays off.
+
+- **Admin audit log**: approvals/rejections/users-list views
+  logged; `GET /admin/audit-log` (X-Admin-Key).
+- **Security headers** on every API response; **/docs closed**
+  in production (`ENABLE_API_DOCS=true` only for local dev).
+- **Input hardening**: password minimum 8 for new signups
+  (existing logins unaffected), field/body size caps.
+- **Duplicate order guard**: repeating a pending plan+method
+  order returns the existing order, no second payable order.
+- `psycopg[binary]` updated 3.2.4 -> 3.2.13; pip-audit clean.
+
+Deploy v4.4: download/extract, GitHub Desktop -> Repository ->
+Show in Explorer -> `backend` folder, copy ALL files from
+`phishguard-backend-v4.4` (Ctrl+A, Ctrl+C) into repo `backend`
+(Ctrl+V, Replace), verify `backend/models/phishing_model.joblib`
+exists, Commit to main, Push origin. In Render Environment keep
+`PYTHON_VERSION=3.12.0`, `ALLOWED_ORIGINS=https://phishguard-checker.netlify.app`,
+`DATABASE_URL`, `ADMIN_API_KEY`, payment variables, and ADD
+`TURNSTILE_SECRET_KEY` when you create Turnstile keys. Then
+Manual Deploy -> Deploy latest commit, wait Live, check `/`
+shows version **4.4.0**, `/health` healthy, `/docs` returns 404.
+Secrets ONLY in Render Environment — never GitHub, never chat.
+Admin page is now `pg-control-panel.html` on the website
+(unlinked — bookmark it, do not share it).
+
+Dataset/algorithm unchanged: PhiUSIIL Phishing URL Dataset,
+UCI 967; ExtraTrees (300 trees) trained model; verdict tiers
+Safe <0.35, Suspicious 0.35-0.75, Phishing >=0.75. Tokens:
+Free 5 (Early Bird 10), Pro Rs 799 = 100 (200), Premium
+Rs 1,499 = 1,000 (2,000); 1 successful scan = 1 token.
+
+## v4.3 Admin Users (included in v4.4) (2026-12-12)
+New owner-only endpoint `GET /admin/users` (header `X-Admin-Key`,
+same protection as admin payments: 503 if `ADMIN_API_KEY` is not
+set in Render Environment, 401 for a wrong key). Returns total
+count plus up to 500 users sorted by signup order: id, email,
+effective plan, stored plan, token balance/allowance, Early Bird,
+signup order, joined date, plan expiry.
+
+**Passwords are NEVER returned.** User passwords are stored only
+as PBKDF2-HMAC-SHA256 hashes (200,000 iterations, per-user salt);
+the plain password does not exist anywhere in the system and
+cannot be viewed by anyone, including the admin. The endpoint
+selects explicit columns and `password_hash` is not one of them.
+A user who forgets their password needs a reset flow, never
+password disclosure. No verdict, token, price, or payment
+semantics changed from v4.2.
+
+Deploy v4.3 (same as v4.2): download/extract, GitHub Desktop ->
+Repository -> Show in Explorer -> `backend` folder, copy ALL files
+from `phishguard-backend-v4.3` (Ctrl+A, Ctrl+C) into repo
+`backend` (Ctrl+V, Replace), verify
+`backend/models/phishing_model.joblib` exists, Commit to main,
+Push origin, Render Manual Deploy -> Deploy latest commit, wait
+Live, check `/` shows version 4.3.0 and `/health` healthy.
+Render Environment must keep: `PYTHON_VERSION=3.12.0` (numpy
+2.5.5 needs Python >=3.12; psycopg-binary 3.2.4 has a cp312 wheel
+but no cp314), `ALLOWED_ORIGINS=https://phishguard-checker.netlify.app`,
+`DATABASE_URL`, `ADMIN_API_KEY`, payment account variables.
+Secrets go ONLY in Render Environment — never GitHub, never chat.
+
 
 ## v4.2 urgent bug fix (2026-12-11)
 Live v4.1 `POST /predict` returned **500 Internal Server Error** on
@@ -79,7 +312,7 @@ them and ask the user to buy a plan.
    (duplicate returns HTTP 409).
 6. Owner verifies amount + TRX ID **inside the wallet/bank app**
    (never screenshot alone), then approves on Website v7.1
-   `admin.html` or via curl below.
+   `pg-control-panel.html` or via curl below.
 7. Only on approval does the plan activate for 30 days and the
    token balance get set to the plan allowance. Rejected/expired
    orders activate nothing.
@@ -105,6 +338,7 @@ DATABASE_URL=<Neon Postgres URL>
 ALLOWED_ORIGINS=https://phishguard-checker.netlify.app
 PYTHON_VERSION=3.12.0
 ADMIN_API_KEY=<long random secret you invent>
+TURNSTILE_SECRET_KEY=<only after website site key is live — see SAFE ORDER above>
 PAYMENT_ACCOUNT_TITLE=YOUR_ACCOUNT_TITLE_HERE
 PAYMENT_NAYAPAY_ACCOUNT=YOUR_NAYAPAY_NUMBER_HERE
 PAYMENT_JAZZCASH_ACCOUNT=YOUR_JAZZCASH_NUMBER_HERE
@@ -122,7 +356,7 @@ fail to build. `ALLOWED_ORIGINS` is your exact Netlify origin, no
 trailing slash. If `ADMIN_API_KEY` is unset, admin endpoints are
 disabled (503). There is no default admin key.
 
-## Admin approval (curl alternative to admin.html)
+## Admin approval (curl alternative to pg-control-panel.html)
 ```bash
 curl -H "X-Admin-Key: YOUR_ADMIN_KEY" \
   "https://phishguard-3nep.onrender.com/admin/payments?status=submitted"
