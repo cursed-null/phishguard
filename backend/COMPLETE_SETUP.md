@@ -1,4 +1,201 @@
-# PhishGuard Backend v4.6 — Complete Setup
+# PhishGuard Backend v4.7.1 — Complete Setup
+
+## v4.7.1 BREVO VERIFIED-GMAIL SENDER (FREE, NO DOMAIN) — READ FIRST
+
+The owner has no domain, so v4.7.1 sends email through **Brevo**
+with a **verified Gmail sender** instead of requiring a verified
+Resend domain. Everything from v4.7 (6-digit confirmation code,
+10-minute expiry, 5 attempts, 30-second resend cooldown, hashed
+code storage, grandfathered users, Google login with no code) is
+unchanged; only the email provider layer changed.
+
+### Provider selection
+
+- `EMAIL_PROVIDER=brevo` or `EMAIL_PROVIDER=resend` forces that
+  provider.
+- Unset: **brevo** if `BREVO_API_KEY` is set, else **resend** if
+  `RESEND_API_KEY` is set, else email unconfigured (signup gives
+  an immediate session, code/reset endpoints return honest 503).
+- `GET /health` and `GET /auth/config` report `email_configured`,
+  `email_provider` (`"brevo"` / `"resend"` / `null`) and
+  `confirmation_code_required` (follows `email_configured`).
+- Version is **4.7.1**.
+
+### Brevo setup (free, one step at a time)
+
+1. Sign up free at brevo.com (free plan: **300 emails/day** —
+   plenty for confirmation codes + password resets at this size).
+2. Verify your sender Gmail: Brevo dashboard -> Settings ->
+   Senders, Domains & Dedicated IPs -> Senders -> Add a sender ->
+   name `PhishGuard`, email = your Gmail -> Brevo emails that
+   Gmail a confirmation link -> open it and confirm. The sender
+   must show as verified before codes will send.
+3. Create the API key: Brevo -> Settings -> SMTP & API -> API
+   Keys -> Generate a new API key, name it `phishguard`. Copy it
+   into your notebook. **Never paste the key in chat, GitHub or
+   this folder** — Render Environment only.
+4. In **Render Environment only** set:
+   - `EMAIL_PROVIDER=brevo`
+   - `BREVO_API_KEY=` your Brevo key (secret)
+   - `EMAIL_FROM_ADDRESS=` your verified Gmail address
+   - `EMAIL_FROM_NAME=PhishGuard` (optional; this is the default)
+   - `SITE_URL=https://phishguard-checker.netlify.app` (keep)
+   The old `RESEND_API_KEY` / `EMAIL_FROM` may stay; with
+   `EMAIL_PROVIDER=brevo` they are ignored. Optional tuning:
+   `RATE_LIMIT_VERIFY_CODE=10/600`, `RATE_LIMIT_RESEND_CODE=5/3600`.
+5. Deploy Backend v4.7.1 (copy ALL files into the GitHub repo
+   `backend` folder, commit, push, Render deploy; keep
+   `PYTHON_VERSION=3.12.0`, Root Directory `backend`). Verify
+   `GET /health`: version 4.7.1, `email_configured: true`,
+   `email_provider: "brevo"`, `confirmation_code_required: true`.
+6. **Mandatory second-Gmail test before Website v7.6 goes live:**
+   sign up with a *different* Gmail than the verified sender.
+   Confirm: code email arrives (check **Spam/Promotions** too —
+   a Gmail sender without its own domain can land there; mark
+   "Not spam" if so); login before the code is refused (403
+   EMAIL_NOT_VERIFIED); wrong code rejected; resend inside 30s
+   sends nothing, after 30s a fresh code arrives and the old one
+   dies; correct newest code enters; logout/login direct;
+   existing user + Google login direct; forgot-password email
+   arrives. Check Render Logs for `email_send_failed` lines
+   (provider + status only, no secrets) if anything is missing.
+7. Only then deploy Website v7.6 (Netlify drop, per its checklist).
+
+### Honest limits of the free Gmail sender
+
+- Brevo may **rewrite the visible From address to an
+  `@brevosend.com` address** (sender name still PhishGuard).
+  Replies go to your verified Gmail because the backend sets
+  `replyTo` to it. This is normal for a free verified sender,
+  not a bug — but tell users to check Spam the first time.
+- Free plan cap is **300 emails/day**; past that, codes stop
+  until the next day. Fine for now; watch it as users grow.
+- Deliverability is weaker than an own-domain sender (no aligned
+  SPF/DKIM for your brand). Later, buying a domain and verifying
+  it in Brevo (or Resend) gives a branded
+  `noreply@your-domain` sender — same backend, only env changes:
+  `EMAIL_FROM_ADDRESS=noreply@YOUR-VERIFIED-DOMAIN`.
+- Rollback: set `EMAIL_PROVIDER=resend` (old Resend path still
+  works) or remove `BREVO_API_KEY`/`EMAIL_PROVIDER` to return to
+  email-unconfigured behaviour; or redeploy the v4.7/v4.6 folder.
+
+---
+
+## v4.7 6-DIGIT EMAIL CONFIRMATION CODE — READ FIRST
+
+Pairs with **Website v7.6** (login-first, one combined Login /
+Sign up page). What changed from Backend v4.6:
+
+- **Manual Gmail + password signup now requires a 6-digit
+  confirmation code.** When email is configured
+  (`RESEND_API_KEY` set), `POST /auth/signup` creates the account
+  unverified, emails a 6-digit code, and returns
+  `verification_required: true` with **NO session token**.
+  `POST /auth/verify-code {email, code}` with the correct code
+  marks the account verified and returns the normal login-shaped
+  session (`token` + `user`). Wrong code = 400 with tries left;
+  expired code (10 minutes) = 400; 5 wrong attempts kill the
+  code (429) and a fresh code must be resent.
+- **`POST /auth/resend-code {email}`** sends a fresh code
+  (newest code only — older codes stop working), with a
+  **30-second cooldown** and a per-IP+email rate limit
+  (default 5/hour, `RATE_LIMIT_RESEND_CODE`). The response is
+  the same generic message whether or not the account exists,
+  is already verified, is in cooldown, or sending failed
+  (enumeration-safe).
+- **Login while unverified** returns HTTP 403 with
+  `detail.code = "EMAIL_NOT_VERIFIED"` so Website v7.6 opens the
+  code step instead of a dead end.
+- **Existing users are grandfathered verified** (no lockout) and
+  **Google login users are auto-verified — no code** (Google
+  already verified their email). Linking Google to an unverified
+  manual account with the same verified email also verifies it.
+- **Code storage:** new `email_codes` table (created
+  automatically on startup in SQLite and Postgres/Neon — no
+  manual migration). Only a **salted PBKDF2 hash** of each code
+  is stored, never the code itself.
+- **Safe email logging:** send failures log only context +
+  provider HTTP status (`email_send_failed ...` in Render Logs).
+  Codes, reset tokens, API keys, recipient addresses and provider
+  response bodies are never logged. This fixes the v4.6 silent
+  failure where a reset email could vanish with no trace.
+- Legacy v4.6 endpoints: `POST /auth/verify-email` (old links)
+  still works; `POST /auth/resend-verification` now sends a
+  6-digit code instead of a link. Password reset is unchanged
+  (30-minute single-use link, kills all sessions, now also
+  invalidates outstanding codes).
+- Version was **4.7.0** in v4.7 (now 4.7.1, above) (`GET /` and `GET /health`);
+  `/auth/config` and `/health` also report
+  `confirmation_code_required` and
+  `confirmation_code_expires_in_minutes: 10`.
+- Everything else from v4.6 is preserved: unified tokens/pricing
+  (Free 5 / Pro Rs 799 = 100 / Premium Rs 1,499 = 1,000, Early
+  Bird double), manual NayaPay payments + admin approval, admin
+  users/orders/audit log, optional admin TOTP 2FA, Turnstile,
+  Google login, rate limiting (optional Redis), optional
+  Postgres RLS, `/docs` off, `PYTHON_VERSION=3.12.0`.
+
+### CRITICAL: verified sending domain required before public codes
+
+The Resend **test sender `onboarding@resend.dev` can only email
+the Resend account owner's own address**. It cannot send
+confirmation codes to other people's Gmail addresses — those
+sends are refused. This is very likely why the earlier
+password-reset email never proved delivery. Therefore:
+
+1. **Verify your own domain in Resend** (Resend dashboard ->
+   Domains -> Add domain -> add the DNS records it shows at your
+   domain registrar -> wait for Verified).
+2. In **Render Environment only** (never GitHub/chat/this
+   folder): `RESEND_API_KEY` = your Resend key,
+   `EMAIL_FROM` = `PhishGuard <noreply@YOUR-VERIFIED-DOMAIN>`,
+   `SITE_URL` = `https://phishguard-checker.netlify.app`.
+   No other new env vars are required for v4.7. Optional tuning:
+   `RATE_LIMIT_VERIFY_CODE=10/600`, `RATE_LIMIT_RESEND_CODE=5/3600`.
+3. **Do not deploy mandatory codes to the public until the
+   second-Gmail test below passes.** If email is not configured
+   at all, signup behaves as before (immediate session, no code)
+   — that is the safe fallback, not the goal.
+
+### Deploy order (v4.7 — superseded by the v4.7.1 Brevo steps above)
+
+1. Verified Resend domain + `EMAIL_FROM` on that domain (above).
+2. **Backend v4.7 first:** copy ALL files in this folder into the
+   GitHub repo `backend` folder (replace), commit, push; Render
+   -> Manual Deploy -> Deploy latest commit if it does not
+   auto-deploy. Keep `PYTHON_VERSION=3.12.0` and Root Directory
+   `backend`. Verify `GET /health`: version 4.7.0, healthy,
+   model loaded, Postgres, `email_configured: true`,
+   `confirmation_code_required: true`. Existing env vars
+   (DATABASE_URL, ADMIN_API_KEY, payment values, Google,
+   Turnstile, ALLOWED_ORIGINS) stay as they are.
+3. **Mandatory second-Gmail code test:** sign up on the live
+   backend with a *different* Gmail than the Resend account
+   owner's. Confirm: code email arrives; login before entering
+   the code is refused (403 EMAIL_NOT_VERIFIED); a wrong code is
+   rejected; resend inside 30 seconds sends nothing new, after
+   30 seconds a fresh code arrives and the old code no longer
+   works; the correct newest code logs in; logging out and back
+   in works with no code. Also confirm an existing user and
+   Google login still enter directly, and forgot-password email
+   arrives. Check Render Logs for `email_send_failed` lines if
+   anything does not arrive (status only, no secrets).
+4. **Then Website v7.6:** copy the three public values from the
+   live `config.js` (support email, Turnstile site key, Google
+   Client ID) into the v7.6 `config.js`, Netlify drop ALL files,
+   run its test checklist.
+5. Rollback: redeploy Backend v4.6 folder contents / Website
+   v7.5 the same way. The `email_codes` table can stay; v4.6
+   ignores it. Note: accounts created unverified under v4.7
+   would need the v4.6 verify-link resend path if rolled back.
+
+Honest limits: codes are only as reliable as email delivery;
+the login-first website gate is UX, real protection is this
+backend refusing sessions/scans without verification + login;
+session tokens still live in browser localStorage (7 days).
+No unhackable / 100% claims.
+
+---
 
 ## v4.6/v7.5 ALL remaining security — SAFE ACTIVATION SEQUENCE
 

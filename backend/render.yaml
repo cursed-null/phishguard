@@ -1,4 +1,4 @@
-# PhishGuard Backend v4.6 — Render deployment (Pakistani manual payments) (see DEPLOY_FREE.md).
+# PhishGuard Backend v4.7.1 — Render deployment (Pakistani manual payments) (see DEPLOY_FREE.md).
 # In the Render dashboard: New + > Web Service > deploy this folder
 # (or connect your GitHub repo and point it at this folder).
 # Then set the two environment variables below in the dashboard.
@@ -40,6 +40,14 @@ services:
         sync: false
       - key: ADMIN_TOTP_SECRET
         sync: false
+      - key: EMAIL_PROVIDER
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM_ADDRESS
+        sync: false
+      - key: EMAIL_FROM_NAME
+        value: PhishGuard
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM

@@ -1,4 +1,4 @@
-"""PhishGuard backend v4.6 — database layer.
+"""PhishGuard backend v4.7.1 — database layer.
 
 v3.2 = v3.1 (same tables, same auth, same /predict + use_token
 logic, same model) + a Postgres option for free live hosting.
@@ -52,6 +52,15 @@ Postgres notes
 - Postgres needs the psycopg driver: see requirements.txt
   (psycopg[binary]). It is only imported when DATABASE_URL
   is a Postgres URL, so local SQLite runs do not need it.
+
+v4.7 additions
+--------------
+- email_codes: 6-digit email confirmation codes for manual
+  signups. Only a salted PBKDF2 hash of each code is stored,
+  with expiry, attempt count and single-use used_at. Created by
+  CREATE TABLE IF NOT EXISTS on startup, so existing databases
+  (SQLite and Postgres/Neon) gain it automatically — no manual
+  migration, existing users untouched (grandfathered verified).
 
 v4.6 additions
 --------------
@@ -157,6 +166,16 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
     used_at TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS email_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    code_hash TEXT NOT NULL,
+    code_salt TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 # Same tables in Postgres. All value columns stay TEXT / INTEGER,
@@ -223,6 +242,16 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
     purpose TEXT NOT NULL,
     token_hash TEXT UNIQUE NOT NULL,
     expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    code_hash TEXT NOT NULL,
+    code_salt TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
     used_at TEXT,
     created_at TEXT NOT NULL
 );

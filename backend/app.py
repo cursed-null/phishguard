@@ -1,4 +1,6 @@
-"""PhishGuard backend v4.6 — email verification, password reset,
+"""PhishGuard backend v4.7.1 — Brevo verified-Gmail sender
+(free, no domain needed) or Resend, 6-digit email confirmation code,
+password reset,
 admin TOTP 2FA, optional Redis rate limiting and Postgres RLS,
 on top of v4.5 (Google login, Turnstile, manual NayaPay payments,
 unified scan tokens). Every v4.6 feature is env-gated: with none
@@ -49,8 +51,10 @@ Endpoints:
     POST /auth/login    {email, password} -> token + user
     POST /auth/google   {id_token} -> token + user (Continue with Google)
     GET  /auth/config   which optional features are configured (booleans only)
-    POST /auth/verify-email        {token} (only when email is configured)
-    POST /auth/resend-verification {email} (enumeration-safe)
+    POST /auth/verify-code         {email, code} -> token + user
+    POST /auth/resend-code         {email} (enumeration-safe)
+    POST /auth/verify-email        {token} (legacy v4.6 link, still honoured)
+    POST /auth/resend-verification {email} (legacy name; sends a code)
     POST /auth/forgot-password     {email} (enumeration-safe)
     POST /auth/reset-password      {token, new_password}
     GET  /auth/me       Bearer token -> plan, token_balance, token_allowance
@@ -68,11 +72,23 @@ Endpoints:
 
 Passwords: PBKDF2-HMAC-SHA256, 200,000 iterations, per-user salt.
 Sessions: opaque tokens, 7-day expiry.
-Email (v4.6, optional): Resend API when RESEND_API_KEY is set.
-New email signups then must verify (24h single-use link) before
-login, and password reset (30min single-use link) is available.
-Only SHA-256 hashes of those tokens are stored. Existing users
-are grandfathered verified; Google accounts are verified.
+Email (v4.7.1): Brevo transactional API with a verified Gmail
+sender (free, no domain) when BREVO_API_KEY + EMAIL_FROM_ADDRESS
+are set, or Resend when RESEND_API_KEY is set. EMAIL_PROVIDER=
+brevo|resend forces a provider; default is brevo if its key is
+set, else resend if its key is set, else unconfigured. New manual
+email/password signups then get NO session until they enter the
+6-digit confirmation code emailed to them (10-minute expiry, max
+5 attempts, 30-second resend cooldown; only a salted PBKDF2 hash
+of the code is stored). Password reset (30min single-use link,
+SHA-256 hash stored) is unchanged. Existing users are
+grandfathered verified; Google accounts are verified, no code.
+NOTE: Brevo may rewrite the visible From to an @brevosend.com
+address for a verified Gmail sender; replies go to the Gmail
+(replyTo). The Resend test sender onboarding@resend.dev can only
+email the Resend account owner. Either way, a real second-Gmail
+code test is REQUIRED before mandatory codes go public. A verified
+own domain later gives a branded sender on both providers.
 Admin (v4.6): X-Admin-Key plus, when ADMIN_TOTP_SECRET is set, a
 valid X-Admin-TOTP authenticator code. Failed admin auth is
 audit-logged (reason only, never the key/code).
@@ -89,11 +105,13 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import struct
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict, deque
@@ -135,7 +153,7 @@ _ENABLE_DOCS = os.environ.get("ENABLE_API_DOCS", "").strip().lower() in ("1", "t
 app = FastAPI(
     title="PhishGuard API",
     description="Phishing URL detection with accounts — Safe / Suspicious / Phishing",
-    version="4.6.0",
+    version="4.7.1",
     docs_url="/docs" if _ENABLE_DOCS else None,
     redoc_url="/redoc" if _ENABLE_DOCS else None,
     openapi_url="/openapi.json" if _ENABLE_DOCS else None,
@@ -234,6 +252,19 @@ class GoogleLoginRequest(BaseModel):
 
 class VerifyEmailRequest(BaseModel):
     token: str = Field(default="", max_length=256)
+
+
+class VerifyCodeRequest(BaseModel):
+    email: str = Field(max_length=254)
+    code: str = Field(max_length=16)
+
+
+class ResendCodeRequest(BaseModel):
+    email: str = Field(default="", max_length=254)
+    # Accepted for API compatibility; not enforced (the Website
+    # v7.6 code step has no CAPTCHA widget). Rate limiting +
+    # cooldown + attempt cap protect these endpoints instead.
+    turnstile_token: str | None = Field(default=None, max_length=4096)
 
 
 class ResendVerificationRequest(BaseModel):
@@ -498,30 +529,113 @@ def _audit(conn, request: Request, action: str, order_ref: str | None, detail: s
     )
 
 
-# ---------- email verification + password reset (v4.6) ----------
-# Optional, env-gated: active only when RESEND_API_KEY is set
+# ---------- email confirmation code + password reset (v4.7.1) ----------
+# Optional, env-gated: active only when an email provider is
+# configured (Brevo BREVO_API_KEY+EMAIL_FROM_ADDRESS, or Resend
+# RESEND_API_KEY; EMAIL_PROVIDER=brevo|resend forces one)
 # (Render Environment, never GitHub/chat). When it is NOT set,
 # signup/login behave exactly as v4.5 and the four email endpoints
 # return an honest 503. When it IS set:
 # - new email/password signups start email_verified=0, get a
-#   verification link (24h, single-use) and NO session token;
-# - login is refused (403) until the email is verified;
+#   6-digit confirmation code by email and NO session token;
+# - login is refused (403 EMAIL_NOT_VERIFIED) until the correct
+#   code is entered via POST /auth/verify-code (which then issues
+#   the normal login-shaped session);
 # - password reset links live 30 minutes, single-use, and kill
 #   every existing session for that user.
 # Existing users are grandfathered verified (db.py default 1) and
 # Google sign-in counts as verified, so nobody is locked out by
-# turning email on. Tokens: the raw token goes only in the email
-# link; the database stores its SHA-256 hash, so a database leak
-# does not hand out usable links.
-# RESEND_API_URL is a test-only override (stub server, same pattern
-# as TURNSTILE_VERIFY_URL / GOOGLE_TOKENINFO_URL).
+# turning email on. Codes: only a salted PBKDF2 hash is stored
+# (email_codes table), 10-minute expiry, max 5 attempts, 30s
+# resend cooldown, newest code only. Reset tokens: the raw token
+# goes only in the email link; the database stores its SHA-256
+# hash, so a database leak does not hand out usable links.
+# The legacy v4.6 verify-email link endpoint is still honoured
+# for links already sent, but new signups/resends send codes.
+# Email-send failures are logged safely (context + provider
+# status only — never the code, token, API key or recipient).
+# RESEND_API_URL / BREVO_API_URL are test-only overrides (stub
+# server, same pattern as TURNSTILE_VERIFY_URL / GOOGLE_TOKENINFO_URL).
 
 _VERIFY_TOKEN_TTL_HOURS = 24
 _RESET_TOKEN_TTL_MINUTES = 30
+_CODE_TTL_MINUTES = 10
+_CODE_MAX_ATTEMPTS = 5
+_CODE_RESEND_COOLDOWN_SECONDS = 30
+_CODE_PBKDF2_ITERATIONS = 60000
+
+logger = logging.getLogger("phishguard.email")
+
+
+def _log_email_failure(context: str, exc: Exception):
+    """Safe email-failure log: context + error type + provider
+    HTTP status only. NEVER logs the confirmation code, reset
+    token, API key, recipient address or provider body (which
+    could echo request data)."""
+    status = getattr(exc, "code", None) or getattr(exc, "status", None)
+    logger.warning(
+        "email_send_failed context=%s provider=%s error_type=%s provider_status=%s",
+        context, _email_provider() or "none", type(exc).__name__, status)
+
+
+def _env(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+def _email_provider():
+    """Selected provider name ("brevo"/"resend") or None.
+
+    EMAIL_PROVIDER=brevo|resend forces that provider. Otherwise
+    default: brevo when BREVO_API_KEY is set, else resend when
+    RESEND_API_KEY is set, else None (unconfigured). An unknown
+    EMAIL_PROVIDER value means unconfigured (fail honest, never
+    silently send through the wrong account)."""
+    forced = _env("EMAIL_PROVIDER").lower()
+    if forced in ("brevo", "resend"):
+        return forced
+    if forced:
+        return None
+    if _env("BREVO_API_KEY"):
+        return "brevo"
+    if _env("RESEND_API_KEY"):
+        return "resend"
+    return None
+
+
+def _sender_parts():
+    """(sender_name, sender_address) from env.
+
+    Name: EMAIL_FROM_NAME, else the name in EMAIL_FROM
+    ("PhishGuard <a@b>"), else "PhishGuard".
+    Address: EMAIL_FROM_ADDRESS, else the address parsed from
+    EMAIL_FROM (angle-bracket or bare), else ""."""
+    raw = _env("EMAIL_FROM")
+    name = _env("EMAIL_FROM_NAME")
+    address = _env("EMAIL_FROM_ADDRESS")
+    if raw:
+        m = re.match(r"^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$", raw)
+        if m:
+            name = name or m.group(1).strip().strip('"')
+            address = address or m.group(2).strip()
+        elif "@" in raw and " " not in raw:
+            address = address or raw
+    return (name or "PhishGuard"), address
 
 
 def _email_configured() -> bool:
-    return bool((os.environ.get("RESEND_API_KEY") or "").strip())
+    """True only when the selected provider has key + sender.
+
+    Brevo needs BREVO_API_KEY and a verified sender address
+    (EMAIL_FROM_ADDRESS, or EMAIL_FROM). Resend needs
+    RESEND_API_KEY; its sender falls back to the test sender
+    onboarding@resend.dev when EMAIL_FROM is unset (owner-only,
+    see docs)."""
+    provider = _email_provider()
+    if provider == "brevo":
+        return bool(_env("BREVO_API_KEY") and _sender_parts()[1])
+    if provider == "resend":
+        return bool(_env("RESEND_API_KEY"))
+    return False
 
 
 def _site_url() -> str:
@@ -529,28 +643,65 @@ def _site_url() -> str:
             "https://phishguard-checker.netlify.app").strip().rstrip("/")
 
 
-def _send_email(to_email: str, subject: str, html: str, text: str):
-    """Send one email via Resend. Raises on any failure."""
-    api_key = (os.environ.get("RESEND_API_KEY") or "").strip()
-    url = (os.environ.get("RESEND_API_URL") or
-           "https://api.resend.com/emails").strip()
-    sender = (os.environ.get("EMAIL_FROM") or
-              "PhishGuard <onboarding@resend.dev>").strip()
-    body = json.dumps({
+def _post_email_json(url: str, body: dict, headers: dict):
+    """POST JSON to the provider. Raises on any failure; the
+    provider response body is never read into logs/errors."""
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), method="POST",
+        headers={**headers,
+                 "Content-Type": "application/json",
+                 "User-Agent": "PhishGuard-Backend/4.7.1"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            if resp.status >= 400:
+                err = RuntimeError(f"email provider returned {resp.status}")
+                err.status = resp.status  # for safe logging (status only)
+                raise err
+            resp.read()
+    except urllib.error.HTTPError as exc:
+        err = RuntimeError(f"email provider returned {exc.code}")
+        err.status = exc.code  # for safe logging (status only)
+        raise err from None
+
+
+def _send_email_brevo(to_email: str, subject: str, html: str, text: str):
+    """Brevo transactional email with a verified sender (e.g. a
+    Gmail verified in Brevo — free, no domain needed). Brevo may
+    rewrite the visible From to an @brevosend.com address; the
+    replyTo below makes replies go to the verified Gmail."""
+    name, address = _sender_parts()
+    url = _env("BREVO_API_URL") or "https://api.brevo.com/v3/smtp/email"
+    _post_email_json(url, {
+        "sender": {"name": name, "email": address},
+        "to": [{"email": to_email}],
+        "replyTo": {"name": name, "email": address},
+        "subject": subject,
+        "htmlContent": html,
+        "textContent": text,
+    }, {"api-key": _env("BREVO_API_KEY"), "accept": "application/json"})
+
+
+def _send_email_resend(to_email: str, subject: str, html: str, text: str):
+    url = _env("RESEND_API_URL") or "https://api.resend.com/emails"
+    sender = _env("EMAIL_FROM") or "PhishGuard <onboarding@resend.dev>"
+    _post_email_json(url, {
         "from": sender,
         "to": to_email,
         "subject": subject,
         "html": html,
         "text": text,
-    }).encode()
-    req = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={"Authorization": f"Bearer {api_key}",
-                 "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=5) as resp:
-        if resp.status >= 400:
-            raise RuntimeError(f"email provider returned {resp.status}")
-        resp.read()
+    }, {"Authorization": f"Bearer {_env('RESEND_API_KEY')}"})
+
+
+def _send_email(to_email: str, subject: str, html: str, text: str):
+    """Send one email via the selected provider. Raises on failure."""
+    provider = _email_provider()
+    if provider == "brevo" and _email_configured():
+        _send_email_brevo(to_email, subject, html, text)
+    elif provider == "resend" and _email_configured():
+        _send_email_resend(to_email, subject, html, text)
+    else:
+        raise RuntimeError("email provider is not configured")
 
 
 def _create_auth_token(user_id: int, purpose: str, ttl: timedelta) -> str:
@@ -590,6 +741,103 @@ def _send_verification_email(user_id: int, email: str):
         f"(valid for {_VERIFY_TOKEN_TTL_HOURS} hours, one use only):\n{link}\n\n"
         f"If you did not create a PhishGuard account, ignore this email.",
     )
+
+
+def _hash_confirmation_code(code: str, salt_hex: str) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256", code.encode(), bytes.fromhex(salt_hex),
+        _CODE_PBKDF2_ITERATIONS).hex()
+
+
+def _issue_confirmation_code(user_id: int, email: str,
+                             enforce_cooldown: bool = False) -> bool:
+    """Create + email a fresh 6-digit code. Returns True if a new
+    code was emailed. With enforce_cooldown, returns False (and
+    sends nothing) when the previous code was issued <30s ago —
+    the caller still answers with the same generic message, so
+    this leaks nothing about whether the account exists.
+    Only the newest code works: older unused codes are
+    invalidated. The raw code exists only in the email."""
+    now = datetime.now(timezone.utc)
+    conn = get_connection()
+    try:
+        latest = conn.execute(
+            "SELECT created_at FROM email_codes WHERE user_id = ?"
+            " ORDER BY id DESC LIMIT 1", (int(user_id),)).fetchone()
+        if enforce_cooldown and latest is not None:
+            try:
+                created = datetime.fromisoformat(str(latest["created_at"]))
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                if (now - created).total_seconds() < _CODE_RESEND_COOLDOWN_SECONDS:
+                    return False
+            except Exception:
+                pass
+        code = f"{secrets.randbelow(1000000):06d}"
+        salt_hex = secrets.token_hex(16)
+        conn.execute(
+            "UPDATE email_codes SET used_at = ?"
+            " WHERE user_id = ? AND used_at IS NULL",
+            (now.isoformat(), int(user_id)))
+        cur = conn.execute(
+            "INSERT INTO email_codes"
+            " (user_id, code_hash, code_salt, expires_at, attempts, created_at)"
+            " VALUES (?, ?, ?, ?, 0, ?)",
+            (int(user_id), _hash_confirmation_code(code, salt_hex), salt_hex,
+             (now + timedelta(minutes=_CODE_TTL_MINUTES)).isoformat(),
+             now.isoformat()))
+        code_id = cur.lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        _send_email(
+            email,
+            "Your PhishGuard confirmation code",
+            f"<p>Welcome to PhishGuard.</p>"
+            f"<p>Your 6-digit confirmation code is:</p>"
+            f"<p style=\"font-size:28px;letter-spacing:6px\"><b>{code}</b></p>"
+            f"<p>Enter it on the PhishGuard sign-up page within "
+            f"{_CODE_TTL_MINUTES} minutes to finish creating your account. "
+            f"Never share this code with anyone.</p>"
+            f"<p>If you did not create a PhishGuard account, ignore this email.</p>",
+            f"Welcome to PhishGuard.\n\n"
+            f"Your 6-digit confirmation code is: {code}\n\n"
+            f"Enter it on the PhishGuard sign-up page within "
+            f"{_CODE_TTL_MINUTES} minutes to finish creating your account. "
+            f"Never share this code with anyone.\n\n"
+            f"If you did not create a PhishGuard account, ignore this email.",
+        )
+    except Exception:
+        # The user never saw this code: invalidate it so no unknown
+        # valid code is left floating. created_at stays, so the
+        # resend cooldown still applies.
+        try:
+            conn = get_connection()
+            try:
+                if code_id is not None:
+                    conn.execute(
+                        "UPDATE email_codes SET used_at = ? WHERE id = ?",
+                        (datetime.now(timezone.utc).isoformat(), int(code_id)))
+                else:  # Postgres wrapper returns lastrowid only for users/payments
+                    conn.execute(
+                        "UPDATE email_codes SET used_at = ?"
+                        " WHERE user_id = ? AND used_at IS NULL",
+                        (datetime.now(timezone.utc).isoformat(), int(user_id)))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        raise
+    return True
+
+
+def _invalidate_confirmation_codes(conn, user_id: int):
+    conn.execute(
+        "UPDATE email_codes SET used_at = ?"
+        " WHERE user_id = ? AND used_at IS NULL",
+        (datetime.now(timezone.utc).isoformat(), int(user_id)))
 
 
 def _send_reset_email(user_id: int, email: str):
@@ -647,7 +895,7 @@ def _require_email_configured():
     if not _email_configured():
         raise HTTPException(
             status_code=503,
-            detail="Email is not configured yet. Ask the owner to set RESEND_API_KEY in Render environment variables.")
+            detail="Email is not configured yet. Ask the owner to set BREVO_API_KEY + EMAIL_FROM_ADDRESS (or RESEND_API_KEY) in Render environment variables.")
 
 
 # ---------- feature config flags (v4.6) ----------
@@ -655,6 +903,9 @@ def _require_email_configured():
 def _config_flags() -> dict:
     return {
         "email_configured": _email_configured(),
+        "email_provider": _email_provider() if _email_configured() else None,
+        "confirmation_code_required": _email_configured(),
+        "confirmation_code_expires_in_minutes": _CODE_TTL_MINUTES,
         "google_login_configured": bool((os.environ.get("GOOGLE_CLIENT_ID") or "").strip()),
         "captcha_configured": bool((os.environ.get("TURNSTILE_SECRET_KEY") or "").strip()),
         "admin_2fa_configured": bool((os.environ.get("ADMIN_TOTP_SECRET") or "").strip()),
@@ -855,7 +1106,7 @@ def home():
     return {
         "message": "PhishGuard API is running",
         "status": "active",
-        "version": "4.6.0",
+        "version": "4.7.1",
         "verdict_tiers": {
             "safe_below": SAFE_THRESHOLD,
             "phishing_at_or_above": PHISHING_THRESHOLD,
@@ -879,7 +1130,8 @@ def home():
             "POST /auth/signup",
             "POST /auth/login", "POST /auth/google",
             "GET /auth/config",
-            "POST /auth/verify-email", "POST /auth/resend-verification",
+            "POST /auth/verify-code", "POST /auth/resend-code",
+            "POST /auth/verify-email (legacy link)", "POST /auth/resend-verification (legacy name, sends code)",
             "POST /auth/forgot-password", "POST /auth/reset-password",
             "GET /auth/me",
             "POST /auth/plan (downgrade to Free only; paid upgrade via payment order)",
@@ -905,7 +1157,7 @@ def health():
         "database": DB_TYPE,
         "accounts_db": DB_LABEL,
         "registered_users": count_users(),
-        "version": "4.6.0",
+        "version": "4.7.1",
         **_config_flags(),
     }
 
@@ -929,8 +1181,8 @@ def signup(http_request: Request, request: SignupRequest):
     order = count_users() + 1
     is_early = 1 if order <= 100 else 0
     starting_tokens = token_allowance("free", bool(is_early))  # 5, Early Bird 10
-    # v4.6: with email configured, new accounts start unverified
-    # and get no session until they click the verification link.
+    # v4.7: with email configured, new accounts start unverified
+    # and get no session until they enter the 6-digit code.
     # Without email configured, signup is exactly v4.5.
     email_on = _email_configured()
     conn = get_connection()
@@ -960,17 +1212,23 @@ def signup(http_request: Request, request: SignupRequest):
         conn.close()
     if email_on:
         # Account is kept even if sending fails — the user can ask
-        # for a fresh link via /auth/resend-verification.
+        # for a fresh code via /auth/resend-code. NO session token
+        # is issued until the correct code is entered.
         try:
-            _send_verification_email(int(user_id), email)
-            message = ("Account created. Please check your email and open the "
-                       "verification link before logging in.")
-        except Exception:
-            message = ("Account created, but the verification email could not be "
-                       "sent just now. Please use resend verification to get a new link.")
+            _issue_confirmation_code(int(user_id), email)
+            message = ("Account created. We sent a 6-digit confirmation code "
+                       "to your email — enter it below to finish signing up.")
+        except Exception as exc:
+            _log_email_failure("signup_confirmation_code", exc)
+            message = ("Account created, but the confirmation code email could "
+                       "not be sent just now. Please wait a moment and use "
+                       "Resend code to get a new code.")
         return {
             "status": "ok",
             "verification_required": True,
+            "email": email,
+            "code_expires_in_minutes": _CODE_TTL_MINUTES,
+            "resend_cooldown_seconds": _CODE_RESEND_COOLDOWN_SECONDS,
             "message": message,
             "user": _user_public(user),
         }
@@ -999,8 +1257,10 @@ def login(http_request: Request, request: LoginRequest):
     if _email_configured() and not _row_get(user, "email_verified", 1):
         raise HTTPException(
             status_code=403,
-            detail="Please verify your email before logging in. Check your inbox "
-                   "for the verification link, or resend the verification email.")
+            detail={"code": "EMAIL_NOT_VERIFIED",
+                    "message": "Please confirm your email before logging in. "
+                               "Enter the 6-digit confirmation code sent to "
+                               "your email, or resend a fresh code."})
     token = _create_session(int(user["id"]))
     return {
         "status": "ok",
@@ -1115,6 +1375,131 @@ def auth_config():
     return {"status": "ok", **_config_flags()}
 
 
+@app.post("/auth/verify-code")
+def verify_code(http_request: Request, request: VerifyCodeRequest):
+    """Enter the 6-digit email confirmation code (v4.7).
+
+    Success marks the account verified and returns the normal
+    login-shaped session. Wrong/expired/exhausted codes are
+    rejected; attempts are capped per code. Error wording does
+    not reveal whether the account exists."""
+    _require_email_configured()
+    email = request.email.strip().lower()
+    code = (request.code or "").strip()
+    _rate_limit(http_request, "verify-code", "RATE_LIMIT_VERIFY_CODE",
+                10, 600, extra=email)
+    generic = "That code is wrong or has expired. Check the newest email, or resend a fresh code."
+    if not re.fullmatch(r"\d{6}", code):
+        raise HTTPException(status_code=400, detail=generic)
+    conn = get_connection()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE email = ?",
+                            (email,)).fetchone()
+        if user is None or _row_get(user, "email_verified", 1):
+            raise HTTPException(status_code=400, detail=generic)
+        row = conn.execute(
+            "SELECT * FROM email_codes WHERE user_id = ? AND used_at IS NULL"
+            " ORDER BY id DESC LIMIT 1", (int(user["id"]),)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=400, detail=generic)
+        try:
+            expires = datetime.fromisoformat(str(row["expires_at"]))
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+        except Exception:
+            expires = datetime.now(timezone.utc)
+        if expires < datetime.now(timezone.utc):
+            conn.execute("UPDATE email_codes SET used_at = ? WHERE id = ?",
+                         (datetime.now(timezone.utc).isoformat(), int(row["id"])))
+            conn.commit()
+            raise HTTPException(
+                status_code=400,
+                detail="That confirmation code has expired. Resend a fresh code and enter the newest one.")
+        attempts = int(_row_get(row, "attempts", 0) or 0)
+        if attempts >= _CODE_MAX_ATTEMPTS:
+            conn.execute("UPDATE email_codes SET used_at = ? WHERE id = ?",
+                         (datetime.now(timezone.utc).isoformat(), int(row["id"])))
+            conn.commit()
+            raise HTTPException(
+                status_code=429,
+                detail="Too many wrong code attempts. Resend a fresh code and try again.")
+        expected = str(row["code_hash"])
+        actual = _hash_confirmation_code(code, str(row["code_salt"]))
+        if not secrets.compare_digest(expected, actual):
+            attempts += 1
+            if attempts >= _CODE_MAX_ATTEMPTS:
+                conn.execute(
+                    "UPDATE email_codes SET attempts = ?, used_at = ? WHERE id = ?",
+                    (attempts, datetime.now(timezone.utc).isoformat(), int(row["id"])))
+                conn.commit()
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many wrong code attempts. Resend a fresh code and try again.")
+            conn.execute("UPDATE email_codes SET attempts = ? WHERE id = ?",
+                         (attempts, int(row["id"])))
+            conn.commit()
+            left = _CODE_MAX_ATTEMPTS - attempts
+            raise HTTPException(
+                status_code=400,
+                detail=f"That confirmation code is wrong. {left} "
+                       f"{'try' if left == 1 else 'tries'} left before you must resend a fresh code.")
+        cur = conn.execute(
+            "UPDATE email_codes SET used_at = ? WHERE id = ? AND used_at IS NULL",
+            (datetime.now(timezone.utc).isoformat(), int(row["id"])))
+        if getattr(cur, "rowcount", 1) == 0:
+            conn.rollback()
+            raise HTTPException(status_code=400, detail=generic)
+        conn.execute("UPDATE users SET email_verified = 1 WHERE id = ?",
+                     (int(user["id"]),))
+        conn.commit()
+        user = conn.execute("SELECT * FROM users WHERE id = ?",
+                            (int(user["id"]),)).fetchone()
+        user_id = int(user["id"])
+        public = _user_public(user)
+    finally:
+        conn.close()
+    token = _create_session(user_id)
+    return {
+        "status": "ok",
+        "message": "Email confirmed. Welcome to PhishGuard.",
+        "token": token,
+        "token_expires_in_days": TOKEN_TTL_DAYS,
+        "user": public,
+    }
+
+
+@app.post("/auth/resend-code")
+def resend_code(http_request: Request, request: ResendCodeRequest):
+    """Resend the 6-digit confirmation code (v4.7).
+
+    Enumeration-safe: the exact same generic response whether or
+    not the account exists / is already verified / is inside the
+    30-second cooldown / email sending failed. Only the per-IP+
+    email rate limit (applied before any lookup) can return 429."""
+    _require_email_configured()
+    email = request.email.strip().lower()
+    _rate_limit(http_request, "resend-code", "RATE_LIMIT_RESEND_CODE",
+                5, 3600, extra=email)
+    conn = get_connection()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE email = ?",
+                            (email,)).fetchone()
+    finally:
+        conn.close()
+    if user is not None and not _row_get(user, "email_verified", 1):
+        try:
+            _issue_confirmation_code(int(user["id"]), email,
+                                     enforce_cooldown=True)
+        except Exception as exc:
+            _log_email_failure("resend_confirmation_code", exc)
+    return {"status": "ok",
+            "code_expires_in_minutes": _CODE_TTL_MINUTES,
+            "resend_cooldown_seconds": _CODE_RESEND_COOLDOWN_SECONDS,
+            "message": "If that account still needs confirmation, we have "
+                       "sent a new 6-digit code. Check your inbox "
+                       "(and spam folder)."}
+
+
 @app.post("/auth/verify-email")
 def verify_email(request: VerifyEmailRequest):
     _require_email_configured()
@@ -1155,12 +1540,16 @@ def resend_verification(http_request: Request, request: ResendVerificationReques
         conn.close()
     if user is not None and not _row_get(user, "email_verified", 1):
         try:
-            _send_verification_email(int(user["id"]), email)
-        except Exception:
-            pass  # same response either way; user can retry later
+            # v4.7: legacy endpoint name, but it now sends a
+            # 6-digit confirmation code like /auth/resend-code.
+            _issue_confirmation_code(int(user["id"]), email,
+                                     enforce_cooldown=True)
+        except Exception as exc:
+            _log_email_failure("resend_confirmation_code", exc)
     return {"status": "ok",
-            "message": "If an unverified account exists for that email, "
-                       "a verification email has been sent."}
+            "message": "If that account still needs confirmation, we have "
+                       "sent a new 6-digit code. Check your inbox "
+                       "(and spam folder)."}
 
 
 @app.post("/auth/forgot-password")
@@ -1180,8 +1569,10 @@ def forgot_password(http_request: Request, request: ForgotPasswordRequest):
     if user is not None:
         try:
             _send_reset_email(int(user["id"]), email)
-        except Exception:
-            pass  # same response either way; user can retry later
+        except Exception as exc:
+            # Same public response either way (enumeration-safe),
+            # but log safely so delivery failures are diagnosable.
+            _log_email_failure("password_reset_email", exc)
     return {"status": "ok",
             "message": "If an account exists for that email, "
                        "a password reset email has been sent."}
@@ -1210,6 +1601,7 @@ def reset_password(request: ResetPasswordRequest):
         # A reset must kick out every existing session: whoever
         # held an old token no longer gets in.
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        _invalidate_confirmation_codes(conn, user_id)
         conn.commit()
     finally:
         conn.close()

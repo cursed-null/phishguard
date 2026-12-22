@@ -42,7 +42,8 @@
 --   ALTER TABLE ... DISABLE ROW LEVEL SECURITY, then DROP ROLE
 --   phishguard_app.
 --
--- NOTE: admin_audit_log and auth_tokens deliberately get NO grant
+-- NOTE: admin_audit_log, auth_tokens and email_codes (v4.7)
+-- deliberately get NO grant
 -- for phishguard_app — user-scoped code never touches them.
 -- =====================================================================
 
@@ -75,7 +76,7 @@ GRANT SELECT, INSERT, UPDATE ON usage TO phishguard_app;
 GRANT SELECT ON sessions TO phishguard_app;
 --    Sequences for the SERIAL ids the app role inserts into.
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO phishguard_app;
---    No grants on admin_audit_log or auth_tokens (see header).
+--    No grants on admin_audit_log, auth_tokens or email_codes.
 
 -- 3. Enable + force RLS. FORCE means even the table owner is
 --    subject to policies unless its role has BYPASSRLS (the service

@@ -1,4 +1,4 @@
-# PhishGuard Backend v4.5 — dependencies.
+# PhishGuard Backend v4.7.1 — dependencies (unchanged from v4.6; no new deps for confirmation codes/Brevo).
 # v4.4 security hardening: psycopg[binary] 3.2.4 -> 3.2.13 (patch
 # update, cp312 wheel). sklearn/numpy/pandas pins intentionally
 # UNCHANGED: the trained model depends on them and numpy 2.5.5

@@ -1,4 +1,26 @@
-# PhishGuard Security — Backend v4.6 + Website v7.5
+# PhishGuard Security — Backend v4.7.1 + Website v7.6
+
+## v4.7.1 Brevo verified-Gmail sender (2026-12-22)
+
+- Provider selection: `EMAIL_PROVIDER=brevo|resend` forces one;
+  unset defaults to brevo if `BREVO_API_KEY` is set, else resend
+  if `RESEND_API_KEY` is set, else unconfigured. Unknown value =
+  unconfigured (never silently send via the wrong account).
+- Brevo transactional API (`POST https://api.brevo.com/v3/smtp/email`,
+  `api-key` header from Render env only) with a Gmail verified as
+  a Brevo sender — free, no domain. Brevo may rewrite the visible
+  From to `@brevosend.com`; `replyTo` is the verified Gmail.
+  Free cap 300/day; first codes may land in Spam.
+- `email_configured` requires key + sender for the selected
+  provider; `/health` + `/auth/config` expose `email_provider`
+  (name or null) — never a key, sender address or secret.
+- Safe logging unchanged and extended: failures log context +
+  provider name + error type + HTTP status only. Codes, reset
+  tokens, API keys, recipient addresses and provider bodies are
+  never logged, for either provider.
+- `BREVO_API_KEY` lives only in Render Environment, like every
+  other secret. A verified own domain later upgrades the sender
+  to a branded address with env changes only.
 
 Security hardening + Continue with Google + email verification/reset + admin 2FA + true Postgres RLS + Redis rate limiting release (2026-12-13), built after a teacher
 review using a 19-point "vibe-coded SaaS" checklist. This file
@@ -8,6 +30,30 @@ is partial, what does not apply, and what remains.
 
 Live: Website https://phishguard-checker.netlify.app ·
 Backend https://phishguard-3nep.onrender.com
+
+## v4.7 confirmation-code additions (2026-12-22)
+
+- Manual email/password signup issues **no session** until the
+  6-digit code emailed to that address is entered
+  (`POST /auth/verify-code`). Code: 10-minute expiry, max 5
+  attempts, 30-second resend cooldown, newest code only,
+  salted PBKDF2 hash at rest (`email_codes`, service-connection
+  only — no RLS app-role grant, same as `auth_tokens`).
+- `POST /auth/resend-code` is enumeration-safe (identical
+  generic response for unknown/verified/cooldown/failed-send)
+  and rate-limited per IP+email before any lookup.
+  `POST /auth/verify-code` is rate-limited and its generic
+  error does not reveal whether the account exists.
+- Unverified login = 403 `EMAIL_NOT_VERIFIED`. Existing users
+  grandfathered verified; Google users auto-verified, no code.
+- Email-send failures are logged with context + provider status
+  only — never code/token/key/recipient/provider body.
+- **Delivery blocker, stated plainly:** Resend test sender
+  `onboarding@resend.dev` can only email the account owner.
+  Mandatory public codes require a verified sending domain
+  (`EMAIL_FROM` on that domain, Render env only) and a passed
+  second-Gmail test; until then delivery to the public is
+  unproven and Google login is the fallback path.
 
 ## The 19 points
 
